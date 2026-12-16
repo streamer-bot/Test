@@ -70,7 +70,7 @@ jobs:
           path: |
             src/.build
             ~/Library/Developer/Xcode/DerivedData
-          key: ${{ runner.os }}-verify-${{ matrix.platform }}-${{ hashFiles('src/Podfile.lock', 'src/**/Package.resolved') }}
+          key: ${{ runner.os }}-verify-${{ matrix.platform }}-${{ hashFiles('src/Podfile.lock', 'src/**/Package.resolved', 'src/Streamer.xcodeproj/project.pbxproj') }}
           restore-keys: |
             ${{ runner.os }}-verify-${{ matrix.platform }}-
 
