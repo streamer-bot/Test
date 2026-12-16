@@ -8,7 +8,7 @@ on:
         required: true
         default: "main"
       platform:
-        description: "Build target:"
+        description: "Build target(s):"
         required: true
         type: choice
         default: "ios"
@@ -17,6 +17,7 @@ on:
           - tvos
           - mac
           - vision
+          - all
       tests:
         description: "Package tests to run:"
         required: true
@@ -32,10 +33,18 @@ on:
         type: boolean
         default: true
 
+# Build, lint and tests are independent jobs and run in parallel.
+# With platform=all the build fans out to one runner per platform;
+# otherwise a single build job runs, exactly as before.
 jobs:
-  verify:
+  build:
+    name: Build (${{ matrix.platform }})
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ inputs.platform == 'all' && fromJSON('["ios","tvos","mac","vision"]') || fromJSON(format('["{0}"]', inputs.platform)) }}
     steps:
       - name: Setup Xcode
         uses: maxim-lobanov/setup-xcode@v1.6.0
@@ -61,16 +70,16 @@ jobs:
           path: |
             src/.build
             ~/Library/Developer/Xcode/DerivedData
-          key: ${{ runner.os }}-verify-${{ hashFiles('src/Podfile.lock', 'src/**/Package.resolved') }}
+          key: ${{ runner.os }}-verify-${{ matrix.platform }}-${{ hashFiles('src/Podfile.lock', 'src/**/Package.resolved') }}
           restore-keys: |
-            ${{ runner.os }}-verify-
+            ${{ runner.os }}-verify-${{ matrix.platform }}-
 
       - name: Build
         id: build
         working-directory: src
         shell: bash
         run: |
-          case "${{ inputs.platform }}" in
+          case "${{ matrix.platform }}" in
             ios)    scheme=Streamer-iOS;  dest="platform=iOS Simulator,name=iPhone 17" ;;
             tvos)   scheme=Streamer-tvOS; dest="platform=tvOS Simulator,name=Apple TV 4K (3rd generation)" ;;
             mac)    scheme=Streamer-iOS;  dest="platform=macOS" ;;
@@ -83,34 +92,6 @@ jobs:
           ec=$?
           echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
           tail -n 5 "$GITHUB_WORKSPACE/build.log"
-          exit $ec
-
-      - name: Lint (non-gating)
-        id: lint
-        if: ${{ inputs.lint }}
-        continue-on-error: true
-        working-directory: src
-        shell: bash
-        run: |
-          if ! command -v swiftlint >/dev/null 2>&1; then brew install swiftlint; fi
-          set +e
-          swiftlint lint --config .swiftlint.yml --reporter xcode \
-            > "$GITHUB_WORKSPACE/lint.log" 2>&1
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
-
-      - name: Package tests
-        id: tests
-        if: ${{ inputs.tests != 'none' }}
-        shell: bash
-        run: |
-          case "${{ inputs.tests }}" in
-            resolver)        pkg="$GITHUB_WORKSPACE/src/Resolver" ;;
-            streamer-player) pkg="$GITHUB_WORKSPACE/src/Streamer-Player" ;;
-          esac
-          swift test --package-path "$pkg" \
-            > "$GITHUB_WORKSPACE/tests.log" 2>&1
-          ec=$?
-          echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
           exit $ec
 
       # Summary-only reporting. Excerpts are scrubbed at run time with the
@@ -126,9 +107,8 @@ jobs:
           reponame="${REPO_SLUG##*/}"
           scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${reponame}#***#g" -e "s#${owner}#***#g"; }
           {
-            echo "## Verification summary"
+            echo "## Verification summary — ${{ matrix.platform }}"
             echo ""
-            echo "- Platform: ${{ inputs.platform }}"
             echo "- Build exit: ${{ steps.build.outputs.exit_code }}"
             if [ -f "$GITHUB_WORKSPACE/build.log" ]; then
               echo "- Error lines: $(grep -c 'error:' "$GITHUB_WORKSPACE/build.log" || true)"
@@ -137,17 +117,109 @@ jobs:
               grep -m 15 'error:' "$GITHUB_WORKSPACE/build.log" | scrub || true
               echo '```'
             fi
-            if [ "${{ inputs.lint }}" = "true" ] && [ -f "$GITHUB_WORKSPACE/lint.log" ]; then
-              echo "- Lint exit: ${{ steps.lint.outputs.exit_code }} (non-gating)"
-              echo "- Lint violations: $(grep -c ': warning:' "$GITHUB_WORKSPACE/lint.log" || true) warnings, $(grep -c ': error:' "$GITHUB_WORKSPACE/lint.log" || true) errors"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  lint:
+    name: Lint
+    if: ${{ inputs.lint }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.REPOSITORY }}
+          token: ${{ secrets.REPOSITORY_GITHUB_TOKEN }}
+          ref: ${{ inputs.branch_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Lint (non-gating)
+        id: lint
+        continue-on-error: true
+        working-directory: src
+        shell: bash
+        run: |
+          if ! command -v swiftlint >/dev/null 2>&1; then brew install swiftlint; fi
+          set +e
+          swiftlint lint --config .swiftlint.yml --reporter xcode \
+            > "$GITHUB_WORKSPACE/lint.log" 2>&1
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Lint summary"
+            echo ""
+            echo "- Lint exit: ${{ steps.lint.outputs.exit_code }} (non-gating)"
+            if [ -f "$GITHUB_WORKSPACE/lint.log" ]; then
+              echo "- Violations: $(grep -c ': warning:' "$GITHUB_WORKSPACE/lint.log" || true) warnings, $(grep -c ': error:' "$GITHUB_WORKSPACE/lint.log" || true) errors"
             fi
-            if [ "${{ inputs.tests }}" != "none" ]; then
-              echo "- Tests (${{ inputs.tests }}) exit: ${{ steps.tests.outputs.exit_code }}"
-              if [ -f "$GITHUB_WORKSPACE/tests.log" ]; then
-                echo ""
-                echo '```'
-                grep -m 15 -E 'error:|failed' "$GITHUB_WORKSPACE/tests.log" | scrub || true
-                echo '```'
-              fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  tests:
+    name: Package tests (${{ inputs.tests }})
+    if: ${{ inputs.tests != 'none' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1.6.0
+        with:
+          xcode-version: latest-stable
+
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.REPOSITORY }}
+          token: ${{ secrets.REPOSITORY_GITHUB_TOKEN }}
+          ref: ${{ inputs.branch_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: src/.build
+          key: ${{ runner.os }}-tests-${{ inputs.tests }}-${{ hashFiles('src/**/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-tests-${{ inputs.tests }}-
+
+      - name: Package tests
+        id: tests
+        shell: bash
+        run: |
+          case "${{ inputs.tests }}" in
+            resolver)        pkg="$GITHUB_WORKSPACE/src/Resolver" ;;
+            streamer-player) pkg="$GITHUB_WORKSPACE/src/Streamer-Player" ;;
+          esac
+          swift test --package-path "$pkg" \
+            > "$GITHUB_WORKSPACE/tests.log" 2>&1
+          ec=$?
+          echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
+          exit $ec
+
+      - name: Summary
+        if: always()
+        shell: bash
+        env:
+          REPO_SLUG: ${{ secrets.REPOSITORY }}
+        run: |
+          owner="${REPO_SLUG%%/*}"
+          reponame="${REPO_SLUG##*/}"
+          scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${reponame}#***#g" -e "s#${owner}#***#g"; }
+          {
+            echo "## Package tests summary — ${{ inputs.tests }}"
+            echo ""
+            echo "- Exit: ${{ steps.tests.outputs.exit_code }}"
+            if [ -f "$GITHUB_WORKSPACE/tests.log" ]; then
+              echo ""
+              echo '```'
+              grep -m 15 -E 'error:|failed' "$GITHUB_WORKSPACE/tests.log" | scrub || true
+              echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
