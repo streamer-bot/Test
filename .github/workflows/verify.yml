@@ -106,9 +106,19 @@ jobs:
           scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${REPO_SLUG##*/}#***#g" -e "s#${REPO_SLUG%%/*}#***#g"; }
           echo "--- build errors (scrubbed) ---"
           grep -m 30 'error:' "$GITHUB_WORKSPACE/build.log" | scrub || true
+          echo "--- linker lines (scrubbed) ---"
+          grep -m 40 -E '^ld: |Undefined symbol|framework not found|library not found|duplicate symbol|ignoring file .*missing|symbol\(s\) not found' "$GITHUB_WORKSPACE/build.log" | scrub || true
           echo "--- build tail (xcsift, scrubbed) ---"
           tail -n 20 "$GITHUB_WORKSPACE/build-formatted.log" | scrub || true
           exit $ec
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.platform }}
+          path: ${{ github.workspace }}/build.log
+          if-no-files-found: ignore
 
       # Summary-only reporting. Excerpts are scrubbed at run time with the
       # secret-supplied slug parts, so neither the slug nor its owner can
