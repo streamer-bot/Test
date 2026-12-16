@@ -223,8 +223,16 @@ jobs:
           echo "--- tests.log error lines (scrubbed) ---"
           grep -E 'error:|failed|FAIL|✗' "$GITHUB_WORKSPACE/tests.log" | scrub | head -30 || true
           echo "--- tests.log tail (scrubbed) ---"
-          tail -n 30 "$GITHUB_WORKSPACE/tests.log" | scrub || true
+          tail -n 60 "$GITHUB_WORKSPACE/tests.log" | scrub || true
           exit $ec
+
+      - name: Upload tests log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-tests-log
+          path: ${{ github.workspace }}/tests.log
+          if-no-files-found: ignore
 
       - name: Summary
         if: always()
