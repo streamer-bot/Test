@@ -1,0 +1,153 @@
+name: Verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch_name:
+        description: "Branch to verify:"
+        required: true
+        default: "main"
+      platform:
+        description: "Build target:"
+        required: true
+        type: choice
+        default: "ios"
+        options:
+          - ios
+          - tvos
+          - mac
+          - vision
+      tests:
+        description: "Package tests to run:"
+        required: true
+        type: choice
+        default: "none"
+        options:
+          - none
+          - resolver
+          - streamer-player
+      lint:
+        description: "Run lint (non-gating, counts only):"
+        required: true
+        type: boolean
+        default: true
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1.6.0
+        with:
+          xcode-version: latest-stable
+
+      # The app source is supplied by CI secrets at run time; nothing about
+      # it is stored in this repository. persist-credentials stays off so
+      # the token is not kept on disk after checkout.
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.REPOSITORY }}
+          token: ${{ secrets.REPOSITORY_GITHUB_TOKEN }}
+          ref: ${{ inputs.branch_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            src/.build
+            ~/Library/Developer/Xcode/DerivedData
+          key: ${{ runner.os }}-verify-${{ hashFiles('src/Podfile.lock', 'src/**/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-verify-
+
+      - name: Build
+        id: build
+        working-directory: src
+        shell: bash
+        run: |
+          case "${{ inputs.platform }}" in
+            ios)    scheme=Streamer-iOS;  dest="platform=iOS Simulator,name=iPhone 17" ;;
+            tvos)   scheme=Streamer-tvOS; dest="platform=tvOS Simulator,name=Apple TV 4K (3rd generation)" ;;
+            mac)    scheme=Streamer-iOS;  dest="platform=macOS" ;;
+            vision) scheme=Streamer-iOS;  dest="platform=visionOS Simulator,name=Apple Vision Pro" ;;
+          esac
+          xcodebuild -workspace Streamer.xcworkspace -scheme "$scheme" \
+            -destination "$dest" \
+            -derivedDataPath "$GITHUB_WORKSPACE/dd" \
+            build > "$GITHUB_WORKSPACE/build.log" 2>&1
+          ec=$?
+          echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
+          tail -n 5 "$GITHUB_WORKSPACE/build.log"
+          exit $ec
+
+      - name: Lint (non-gating)
+        id: lint
+        if: ${{ inputs.lint }}
+        continue-on-error: true
+        working-directory: src
+        shell: bash
+        run: |
+          if ! command -v swiftlint >/dev/null 2>&1; then brew install swiftlint; fi
+          set +e
+          swiftlint lint --config .swiftlint.yml --reporter xcode \
+            > "$GITHUB_WORKSPACE/lint.log" 2>&1
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Package tests
+        id: tests
+        if: ${{ inputs.tests != 'none' }}
+        shell: bash
+        run: |
+          case "${{ inputs.tests }}" in
+            resolver)        pkg="$GITHUB_WORKSPACE/src/Resolver" ;;
+            streamer-player) pkg="$GITHUB_WORKSPACE/src/Streamer-Player" ;;
+          esac
+          swift test --package-path "$pkg" \
+            > "$GITHUB_WORKSPACE/tests.log" 2>&1
+          ec=$?
+          echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
+          exit $ec
+
+      # Summary-only reporting. Excerpts are scrubbed at run time with the
+      # secret-supplied slug parts, so neither the slug nor its owner can
+      # appear in this job's visible output.
+      - name: Summary
+        if: always()
+        shell: bash
+        env:
+          REPO_SLUG: ${{ secrets.REPOSITORY }}
+        run: |
+          owner="${REPO_SLUG%%/*}"
+          reponame="${REPO_SLUG##*/}"
+          scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${reponame}#***#g" -e "s#${owner}#***#g"; }
+          {
+            echo "## Verification summary"
+            echo ""
+            echo "- Platform: ${{ inputs.platform }}"
+            echo "- Build exit: ${{ steps.build.outputs.exit_code }}"
+            if [ -f "$GITHUB_WORKSPACE/build.log" ]; then
+              echo "- Error lines: $(grep -c 'error:' "$GITHUB_WORKSPACE/build.log" || true)"
+              echo ""
+              echo '```'
+              grep -m 15 'error:' "$GITHUB_WORKSPACE/build.log" | scrub || true
+              echo '```'
+            fi
+            if [ "${{ inputs.lint }}" = "true" ] && [ -f "$GITHUB_WORKSPACE/lint.log" ]; then
+              echo "- Lint exit: ${{ steps.lint.outputs.exit_code }} (non-gating)"
+              echo "- Lint violations: $(grep -c ': warning:' "$GITHUB_WORKSPACE/lint.log" || true) warnings, $(grep -c ': error:' "$GITHUB_WORKSPACE/lint.log" || true) errors"
+            fi
+            if [ "${{ inputs.tests }}" != "none" ]; then
+              echo "- Tests (${{ inputs.tests }}) exit: ${{ steps.tests.outputs.exit_code }}"
+              if [ -f "$GITHUB_WORKSPACE/tests.log" ]; then
+                echo ""
+                echo '```'
+                grep -m 15 -E 'error:|failed' "$GITHUB_WORKSPACE/tests.log" | scrub || true
+                echo '```'
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
