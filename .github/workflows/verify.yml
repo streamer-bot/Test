@@ -78,20 +78,35 @@ jobs:
         id: build
         working-directory: src
         shell: bash
+        env:
+          REPO_SLUG: ${{ secrets.REPOSITORY }}
         run: |
           case "${{ matrix.platform }}" in
             ios)    scheme=Streamer-iOS;  dest="platform=iOS Simulator,name=iPhone 17" ;;
-            tvos)   scheme=Streamer-tvOS; dest="platform=tvOS Simulator,name=Apple TV 4K (3rd generation)" ;;
-            mac)    scheme=Streamer-iOS;  dest="platform=macOS" ;;
-            vision) scheme=Streamer-iOS;  dest="platform=visionOS Simulator,name=Apple Vision Pro" ;;
+            tvos)   scheme=Streamer-tvOS; dest="generic/platform=tvOS Simulator" ;;
+            mac)    scheme=Streamer-iOS;  dest="generic/platform=macOS,variant=Mac Catalyst" ;;
+            vision) scheme=Streamer-iOS;  dest="generic/platform=visionOS Simulator" ;;
           esac
+          echo "Available simulators:"
+          xcrun simctl list devices available 2>/dev/null | grep -E 'iPhone|Apple TV|Apple Vision' | head -40 || true
+          ec=0
           xcodebuild -workspace Streamer.xcworkspace -scheme "$scheme" \
             -destination "$dest" \
             -derivedDataPath "$GITHUB_WORKSPACE/dd" \
-            build > "$GITHUB_WORKSPACE/build.log" 2>&1
-          ec=$?
+            build > "$GITHUB_WORKSPACE/build.log" 2>&1 || ec=$?
           echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
-          tail -n 5 "$GITHUB_WORKSPACE/build.log"
+          if ! command -v xcsift >/dev/null 2>&1; then brew install xcsift || true; fi
+          if command -v xcsift >/dev/null 2>&1; then
+            xcsift < "$GITHUB_WORKSPACE/build.log" > "$GITHUB_WORKSPACE/build-formatted.log" 2>/dev/null \
+              || cp "$GITHUB_WORKSPACE/build.log" "$GITHUB_WORKSPACE/build-formatted.log"
+          else
+            cp "$GITHUB_WORKSPACE/build.log" "$GITHUB_WORKSPACE/build-formatted.log"
+          fi
+          scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${REPO_SLUG##*/}#***#g" -e "s#${REPO_SLUG%%/*}#***#g"; }
+          echo "--- build errors (scrubbed) ---"
+          grep -m 30 'error:' "$GITHUB_WORKSPACE/build.log" | scrub || true
+          echo "--- build tail (xcsift, scrubbed) ---"
+          tail -n 20 "$GITHUB_WORKSPACE/build-formatted.log" | scrub || true
           exit $ec
 
       # Summary-only reporting. Excerpts are scrubbed at run time with the
