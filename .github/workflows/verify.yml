@@ -85,7 +85,7 @@ jobs:
             ios)    scheme=Streamer-iOS;  dest="platform=iOS Simulator,name=iPhone 17" ;;
             tvos)   scheme=Streamer-tvOS; dest="generic/platform=tvOS Simulator" ;;
             mac)    scheme=Streamer-iOS;  dest="generic/platform=macOS,variant=Mac Catalyst" ;;
-            vision) scheme=Streamer-iOS;  dest="generic/platform=visionOS Simulator" ;;
+            vision) scheme=Streamer-iOS;  dest="generic/platform=visionOS" ;;
           esac
           echo "Available simulators:"
           xcrun simctl list devices available 2>/dev/null | grep -E 'iPhone|Apple TV|Apple Vision' | head -40 || true
@@ -93,6 +93,7 @@ jobs:
           xcodebuild -workspace Streamer.xcworkspace -scheme "$scheme" \
             -destination "$dest" \
             -derivedDataPath "$GITHUB_WORKSPACE/dd" \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= \
             build > "$GITHUB_WORKSPACE/build.log" 2>&1 || ec=$?
           echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
           if ! command -v xcsift >/dev/null 2>&1; then brew install xcsift || true; fi
