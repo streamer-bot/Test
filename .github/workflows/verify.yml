@@ -208,6 +208,8 @@ jobs:
       - name: Package tests
         id: tests
         shell: bash
+        env:
+          REPO_SLUG: ${{ secrets.REPOSITORY }}
         run: |
           case "${{ inputs.tests }}" in
             resolver)        pkg="$GITHUB_WORKSPACE/src/Resolver" ;;
@@ -217,6 +219,11 @@ jobs:
             > "$GITHUB_WORKSPACE/tests.log" 2>&1
           ec=$?
           echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
+          scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${REPO_SLUG##*/}#***#g" -e "s#${REPO_SLUG%%/*}#***#g"; }
+          echo "--- tests.log error lines (scrubbed) ---"
+          grep -E 'error:|failed|FAIL|✗' "$GITHUB_WORKSPACE/tests.log" | scrub | head -30 || true
+          echo "--- tests.log tail (scrubbed) ---"
+          tail -n 30 "$GITHUB_WORKSPACE/tests.log" | scrub || true
           exit $ec
 
       - name: Summary
