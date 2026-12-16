@@ -237,5 +237,8 @@ jobs:
               echo '```'
               grep -m 15 -E 'error:|failed' "$GITHUB_WORKSPACE/tests.log" | scrub || true
               echo '```'
+              echo "--- test errors (scrubbed) ---"
+              grep -m 15 -E 'error:|failed' "$GITHUB_WORKSPACE/tests.log" | scrub || true
+              tail -n 15 "$GITHUB_WORKSPACE/tests.log" | scrub || true
             fi
           } >> "$GITHUB_STEP_SUMMARY"
