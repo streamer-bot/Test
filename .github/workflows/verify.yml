@@ -27,6 +27,7 @@ on:
           - none
           - resolver
           - streamer-player
+          - app
       lint:
         description: "Run lint (non-gating, counts only):"
         required: true
@@ -217,8 +218,9 @@ jobs:
           path: |
             src/Streamer-Player/.build
             src/Resolver/.build
+            dd
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-tests-${{ inputs.tests }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer-Player/Package.swift', 'src/Resolver/Package.swift') }}
+          key: ${{ runner.os }}-tests-${{ inputs.tests }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer-Player/Package.swift', 'src/Resolver/Package.swift', 'src/project.yml', 'src/Streamer.xcodeproj/project.pbxproj') }}
           restore-keys: |
             ${{ runner.os }}-tests-${{ inputs.tests }}-
 
@@ -232,8 +234,17 @@ jobs:
             resolver)        pkg="$GITHUB_WORKSPACE/src/Resolver" ;;
             streamer-player) pkg="$GITHUB_WORKSPACE/src/Streamer-Player" ;;
           esac
-          swift test --package-path "$pkg" \
-            > "$GITHUB_WORKSPACE/tests.log" 2>&1
+          if [ "${{ inputs.tests }}" = "app" ]; then
+            xcodebuild -workspace "$GITHUB_WORKSPACE/src/Streamer.xcworkspace" \
+              -scheme Streamer-iOS \
+              -destination "platform=iOS Simulator,name=iPhone 17" \
+              -derivedDataPath "$GITHUB_WORKSPACE/dd" \
+              CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO test \
+              > "$GITHUB_WORKSPACE/tests.log" 2>&1
+          else
+            swift test --package-path "$pkg" \
+              > "$GITHUB_WORKSPACE/tests.log" 2>&1
+          fi
           ec=$?
           echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
           scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${REPO_SLUG##*/}#***#g" -e "s#${REPO_SLUG%%/*}#***#g"; }
