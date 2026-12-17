@@ -67,10 +67,13 @@ jobs:
       - name: Cache dependencies
         uses: actions/cache@v4
         with:
+          # dd is the actual -derivedDataPath used below (SPM checkouts live in
+          # dd/SourcePackages); caching the default DerivedData location would
+          # never be read by these builds.
           path: |
+            dd
             src/.build
-            ~/Library/Developer/Xcode/DerivedData
-          key: ${{ runner.os }}-verify-${{ matrix.platform }}-${{ hashFiles('src/Podfile.lock', 'src/**/Package.resolved', 'src/Streamer.xcodeproj/project.pbxproj') }}
+          key: ${{ runner.os }}-verify-${{ matrix.platform }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer.xcodeproj/project.pbxproj', 'src/project.yml') }}
           restore-keys: |
             ${{ runner.os }}-verify-${{ matrix.platform }}-
 
@@ -210,8 +213,12 @@ jobs:
       - name: Cache dependencies
         uses: actions/cache@v4
         with:
-          path: src/.build
-          key: ${{ runner.os }}-tests-${{ inputs.tests }}-${{ hashFiles('src/**/Package.resolved') }}
+          # swift test --package-path builds into <package>/.build, not src/.build.
+          path: |
+            src/Streamer-Player/.build
+            src/Resolver/.build
+            ~/Library/Caches/org.swift.swiftpm
+          key: ${{ runner.os }}-tests-${{ inputs.tests }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer-Player/Package.swift', 'src/Resolver/Package.swift') }}
           restore-keys: |
             ${{ runner.os }}-tests-${{ inputs.tests }}-
 
