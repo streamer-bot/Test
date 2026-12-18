@@ -35,8 +35,9 @@ on:
         default: true
 
 # All jobs run on the Xcode 27 image (`xcode-27` runner label); Xcode is
-# pinned to 26.6.0 below (the version previous green builds used), as newer
-# 27.x installs lack the Metal Toolchain component KSPlayer needs.
+# set to latest-stable below, plus the Metal Toolchain download step is
+# required on xcode-27 runners (KSPlayer needs it; without it builds fail
+# with "cannot execute tool 'metal' due to missing Metal Toolchain").
 # Build, lint and tests are independent jobs and run in parallel.
 # With platform=all the build fans out to one runner per platform;
 # otherwise a single build job runs, exactly as before.
@@ -53,7 +54,10 @@ jobs:
       - name: Setup Xcode
         uses: maxim-lobanov/setup-xcode@v1.6.0
         with:
-          xcode-version: 26.6.0
+          xcode-version: latest-stable
+
+      - name: Download Metal Toolchain
+        run: sudo xcodebuild -downloadComponent MetalToolchain
 
       # The app source is supplied by CI secrets at run time; nothing about
       # it is stored in this repository. persist-credentials stays off so
@@ -162,7 +166,10 @@ jobs:
       - name: Setup Xcode
         uses: maxim-lobanov/setup-xcode@v1.6.0
         with:
-          xcode-version: 26.6.0
+          xcode-version: latest-stable
+
+      - name: Download Metal Toolchain
+        run: sudo xcodebuild -downloadComponent MetalToolchain
 
       - name: Check out source
         uses: actions/checkout@v4
@@ -208,7 +215,10 @@ jobs:
       - name: Setup Xcode
         uses: maxim-lobanov/setup-xcode@v1.6.0
         with:
-          xcode-version: 26.6.0
+          xcode-version: latest-stable
+
+      - name: Download Metal Toolchain
+        run: sudo xcodebuild -downloadComponent MetalToolchain
 
       - name: Check out source
         uses: actions/checkout@v4
