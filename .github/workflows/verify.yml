@@ -34,13 +34,16 @@ on:
         type: boolean
         default: true
 
+# All jobs run on the Xcode 27 image (`xcode-27` runner label); the old
+# `macos-latest` image only ships Xcode up to 26.x, so `latest-stable`
+# below now resolves to the newest stable 27.x installed on the image.
 # Build, lint and tests are independent jobs and run in parallel.
 # With platform=all the build fans out to one runner per platform;
 # otherwise a single build job runs, exactly as before.
 jobs:
   build:
     name: Build (${{ matrix.platform }})
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -74,9 +77,9 @@ jobs:
           path: |
             dd
             src/.build
-          key: ${{ runner.os }}-verify-${{ matrix.platform }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer.xcodeproj/project.pbxproj', 'src/project.yml') }}
+          key: ${{ runner.os }}-xcode27-verify-${{ matrix.platform }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer.xcodeproj/project.pbxproj', 'src/project.yml') }}
           restore-keys: |
-            ${{ runner.os }}-verify-${{ matrix.platform }}-
+            ${{ runner.os }}-xcode27-verify-${{ matrix.platform }}-
 
       - name: Build
         id: build
@@ -91,6 +94,7 @@ jobs:
             mac)    scheme=Streamer-iOS;  dest="generic/platform=macOS,variant=Mac Catalyst" ;;
             vision) scheme=Streamer-iOS;  dest="generic/platform=visionOS" ;;
           esac
+          xcodebuild -version
           echo "Available simulators:"
           xcrun simctl list devices available 2>/dev/null | grep -E 'iPhone|Apple TV|Apple Vision' | head -40 || true
           ec=0
@@ -152,9 +156,14 @@ jobs:
   lint:
     name: Lint
     if: ${{ inputs.lint }}
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1.6.0
+        with:
+          xcode-version: latest-stable
+
       - name: Check out source
         uses: actions/checkout@v4
         with:
@@ -193,7 +202,7 @@ jobs:
   tests:
     name: Package tests (${{ inputs.tests }})
     if: ${{ inputs.tests != 'none' }}
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - name: Setup Xcode
@@ -220,9 +229,9 @@ jobs:
             src/Resolver/.build
             dd
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-tests-${{ inputs.tests }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer-Player/Package.swift', 'src/Resolver/Package.swift', 'src/project.yml', 'src/Streamer.xcodeproj/project.pbxproj') }}
+          key: ${{ runner.os }}-xcode27-tests-${{ inputs.tests }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer-Player/Package.swift', 'src/Resolver/Package.swift', 'src/project.yml', 'src/Streamer.xcodeproj/project.pbxproj') }}
           restore-keys: |
-            ${{ runner.os }}-tests-${{ inputs.tests }}-
+            ${{ runner.os }}-xcode27-tests-${{ inputs.tests }}-
 
       - name: Package tests
         id: tests
@@ -234,6 +243,7 @@ jobs:
             resolver)        pkg="$GITHUB_WORKSPACE/src/Resolver" ;;
             streamer-player) pkg="$GITHUB_WORKSPACE/src/Streamer-Player" ;;
           esac
+          xcodebuild -version
           if [ "${{ inputs.tests }}" = "app" ]; then
             xcodebuild -workspace "$GITHUB_WORKSPACE/src/Streamer.xcworkspace" \
               -scheme Streamer-iOS \
