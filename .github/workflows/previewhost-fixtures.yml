@@ -1,0 +1,88 @@
+name: PreviewHost fixtures
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch_name:
+        description: "Streamer source branch"
+        required: true
+        type: string
+      expected_sha:
+        description: "Exact 40-character source commit SHA"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  fixtures:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1.6.0
+        with:
+          xcode-version: latest-stable
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.REPOSITORY }}
+          token: ${{ secrets.REPOSITORY_GITHUB_TOKEN }}
+          ref: ${{ inputs.branch_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify source commit
+        working-directory: src
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          actual="$(git rev-parse HEAD)"
+          echo "Source commit: $actual"
+          test "$actual" = "$EXPECTED_SHA"
+
+      - name: Build PreviewHost
+        working-directory: src
+        run: |
+          set -o pipefail
+          xcodebuild -workspace Streamer.xcworkspace \
+            -scheme StreamerPreviewHost -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$GITHUB_WORKSPACE/dd" \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build \
+            > "$GITHUB_WORKSPACE/previewhost-build.log" 2>&1
+
+      - name: Install Maestro
+        run: curl -fsSL https://get.maestro.mobile.dev | bash
+
+      - name: Boot simulator and run fixtures
+        working-directory: src
+        run: |
+          set -o pipefail
+          simulator="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for group in d["devices"].values() for x in group if x["name"] == "iPhone 17"))')"
+          xcrun simctl boot "$simulator" || true
+          xcrun simctl bootstatus "$simulator" -b
+          xcrun simctl install "$simulator" "$GITHUB_WORKSPACE/dd/Build/Products/Debug-iphonesimulator/StreamerPreviewHost.app"
+          export PATH="$HOME/.maestro/bin:$PATH"
+          status=0
+          maestro --device "$simulator" test .maestro/fixtures/simkl-history.yaml || status=1
+          maestro --device "$simulator" test .maestro/fixtures/listing-progress.yaml || status=1
+          exit "$status"
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: previewhost-build-log
+          path: previewhost-build.log
+          if-no-files-found: ignore
