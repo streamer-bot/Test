@@ -26,6 +26,7 @@ on:
         options:
           - none
           - resolver
+          - streamer-core
           - streamer-player
           - app
       lint:
@@ -237,9 +238,10 @@ jobs:
           path: |
             src/Streamer-Player/.build
             src/Resolver/.build
+            src/StreamerCore/.build
             dd
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-xcode27-tests-${{ inputs.tests }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer-Player/Package.swift', 'src/Resolver/Package.swift', 'src/project.yml', 'src/Streamer.xcodeproj/project.pbxproj') }}
+          key: ${{ runner.os }}-xcode27-tests-${{ inputs.tests }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer-Player/Package.swift', 'src/StreamerCore/Package.swift', 'src/Resolver/Package.swift', 'src/project.yml', 'src/Streamer.xcodeproj/project.pbxproj') }}
           restore-keys: |
             ${{ runner.os }}-xcode27-tests-${{ inputs.tests }}-
 
@@ -251,6 +253,7 @@ jobs:
         run: |
           case "${{ inputs.tests }}" in
             resolver)        pkg="$GITHUB_WORKSPACE/src/Resolver" ;;
+            streamer-core)   pkg="$GITHUB_WORKSPACE/src/StreamerCore" ;;
             streamer-player) pkg="$GITHUB_WORKSPACE/src/Streamer-Player" ;;
           esac
           xcodebuild -version
