@@ -1,0 +1,187 @@
+name: Build FFmpegKit
+
+# Rebuilds the vendored FFmpegKit xcframeworks from source on a Mac runner
+# using the app repo's own KSPlayer/FFmpegKit/build-streamer.sh (the
+# BuildFFmpeg Swift plugin clones the pinned dependency sources, applies
+# Plugins/BuildFFmpeg/patch/*, and writes fresh .xcframework bundles into
+# KSPlayer/FFmpegKit/Sources). This is the ONLY way to pick up new
+# FFmpeg/mpv/libplacebo/libdovi versions while keeping Streamer's custom
+# build flags and Dolby Vision patches — upstream kingslay/FFmpegKit 9.0.2
+# ships prebuilt binaries only (its build scripts are the paid LGPL tier).
+#
+# The result is uploaded as a zip artifact (Sources/, symlinks preserved).
+# Download it, replace KSPlayer/FFmpegKit/Sources in the app repo, commit
+# the binaries on the feature branch, then run the Verify workflow and an
+# on-device DV/HDR playback smoke test before merging.
+#
+# First run is a cold build (plugin clones + builds every dependency for
+# every requested platform); expect 1-3+ hours. The cargo registry and the
+# plugin's SwiftPM build dir are cached across runs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch_name:
+        description: "App-repo branch to build FFmpegKit from:"
+        required: true
+        default: "feature/93-ffmpegkit-rebuild-prep"
+      platforms:
+        description: "Plugin platforms (comma-separated, passed via build-streamer.sh defaults if empty):"
+        required: false
+        default: ""
+
+concurrency:
+  group: build-ffmpegkit-${{ inputs.branch_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-ffmpegkit:
+    name: Build FFmpegKit (${{ inputs.branch_name }})
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1.6.0
+        with:
+          xcode-version: latest-stable
+
+      # The app source is supplied by CI secrets at run time; nothing about
+      # it is stored in this repository.
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.REPOSITORY }}
+          token: ${{ secrets.REPOSITORY_GITHUB_TOKEN }}
+          ref: ${{ inputs.branch_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Cache cargo registry and plugin build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src/KSPlayer/FFmpegKit/.build
+          key: ${{ runner.os }}-xcode27-ffmpegkit-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode27-ffmpegkit-
+
+      - name: Install build tools
+        shell: bash
+        run: |
+          xcodebuild -version
+          Missing=()
+          for t in nasm cmake meson ninja pkg-config; do
+            command -v "$t" >/dev/null 2>&1 || Missing+=("$t")
+          done
+          if [ ${#Missing[@]} -gt 0 ]; then
+            echo "Installing missing tools: ${Missing[*]}"
+            brew install "${Missing[@]}"
+          fi
+          # libdovi is built with cargo + cargo-c (nightly, -Zbuild-std);
+          # pre-stage rustup so the plugin does not spend job time on it.
+          if ! command -v cargo >/dev/null 2>&1; then
+            brew install rustup
+            rustup default nightly
+            cargo install cargo-c
+          fi
+          nasm --version | head -1
+          cmake --version | head -1
+          meson --version
+          ninja --version
+          cargo --version
+
+      - name: Build FFmpegKit
+        id: build
+        shell: bash
+        working-directory: src/KSPlayer/FFmpegKit
+        env:
+          REPO_SLUG: ${{ secrets.REPOSITORY }}
+        run: |
+          set +e
+          # build-streamer.sh is interactive (single-key confirmation);
+          # feed it "y". Optional `platforms` input overrides the script's
+          # platform list on this runner copy only (the #93 prep branch
+          # extends the script itself to macos/maccatalyst/xros/xrsimulator).
+          if [ -n "${{ inputs.platforms }}" ]; then
+            sed -i '' "s/platforms=[^ ]*/platforms=${{ inputs.platforms }}/" ./build-streamer.sh
+            grep -n "platforms=" ./build-streamer.sh
+          fi
+          printf 'y\n' | ./build-streamer.sh > "$GITHUB_WORKSPACE/ffmpegkit-build.log" 2>&1
+          ec=$?
+          echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
+          scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${REPO_SLUG##*/}#***#g" -e "s#${REPO_SLUG%%/*}#***#g"; }
+          echo "--- build errors (scrubbed) ---"
+          grep -m 30 -E 'error:|Error|failed|FAIL' "$GITHUB_WORKSPACE/ffmpegkit-build.log" | scrub || true
+          echo "--- build tail (scrubbed) ---"
+          tail -n 30 "$GITHUB_WORKSPACE/ffmpegkit-build.log" | scrub || true
+          exit $ec
+
+      - name: Verify framework slices
+        if: steps.build.outputs.exit_code == '0'
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE/src/KSPlayer/FFmpegKit/Sources"
+          ls -1d *.xcframework
+          python3 - <<'PY'
+          import plistlib, glob, sys
+          ok = True
+          for name in ["Libavformat", "Libavcodec", "libmpv"]:
+              path = glob.glob(f"{name}.xcframework/Info.plist")[0]
+              ids = [l["LibraryIdentifier"] for l in plistlib.load(open(path, "rb"))["AvailableLibraries"]]
+              print(name, ids)
+              for need in ["ios-arm64", "tvos-arm64"]:
+                  if need not in ids:
+                      print(f"MISSING slice {need} in {name}")
+                      ok = False
+          sys.exit(0 if ok else 1)
+          PY
+
+      - name: Package frameworks artifact
+        if: steps.build.outputs.exit_code == '0'
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE/src/KSPlayer/FFmpegKit"
+          zip -r -y "$GITHUB_WORKSPACE/ffmpegkit-sources.zip" Sources >/dev/null
+          du -sh "$GITHUB_WORKSPACE/ffmpegkit-sources.zip"
+
+      - name: Upload frameworks artifact
+        if: steps.build.outputs.exit_code == '0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpegkit-sources-${{ inputs.branch_name }}
+          path: ${{ github.workspace }}/ffmpegkit-sources.zip
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpegkit-build-log
+          path: ${{ github.workspace }}/ffmpegkit-build.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: always()
+        shell: bash
+        env:
+          REPO_SLUG: ${{ secrets.REPOSITORY }}
+        run: |
+          scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${REPO_SLUG##*/}#***#g" -e "s#${REPO_SLUG%%/*}#***#g"; }
+          {
+            echo "## FFmpegKit build summary"
+            echo ""
+            echo "- Branch: ${{ inputs.branch_name }}"
+            echo "- Build exit: ${{ steps.build.outputs.exit_code }}"
+            echo "- Artifact: \`ffmpegkit-sources-${{ inputs.branch_name }}\` (download, replace \`KSPlayer/FFmpegKit/Sources\` in the app repo, commit, then Verify + device DV smoke test)"
+            if [ -f "$GITHUB_WORKSPACE/ffmpegkit-build.log" ]; then
+              echo ""
+              echo '```'
+              grep -m 15 -E 'error:|Error' "$GITHUB_WORKSPACE/ffmpegkit-build.log" | scrub || true
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
