@@ -19,7 +19,7 @@ on:
           - vision
           - all
       tests:
-        description: "Package tests to run:"
+        description: "Tests to run:"
         required: true
         type: choice
         default: "none"
@@ -29,6 +29,7 @@ on:
           - streamer-core
           - streamer-player
           - app
+          - all
       lint:
         description: "Run lint (non-gating, counts only):"
         required: true
@@ -41,7 +42,8 @@ on:
 # with "cannot execute tool 'metal' due to missing Metal Toolchain").
 # Build, lint and tests are independent jobs and run in parallel.
 # With platform=all the build fans out to one runner per platform;
-# otherwise a single build job runs, exactly as before.
+# otherwise a single build job runs, exactly as before. Likewise
+# tests=all fans the suites out to one runner per suite (all-tests).
 jobs:
   build:
     name: Build (${{ matrix.platform }})
@@ -209,7 +211,8 @@ jobs:
 
   tests:
     name: Package tests (${{ inputs.tests }})
-    if: ${{ inputs.tests != 'none' }}
+    # 'all' fans out to the all-tests matrix below instead.
+    if: ${{ inputs.tests != 'none' && inputs.tests != 'all' }}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -296,6 +299,147 @@ jobs:
           scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${reponame}#***#g" -e "s#${owner}#***#g"; }
           {
             echo "## Package tests summary — ${{ inputs.tests }}"
+            echo ""
+            echo "- Exit: ${{ steps.tests.outputs.exit_code }}"
+            if [ -f "$GITHUB_WORKSPACE/tests.log" ]; then
+              echo ""
+              echo '```'
+              grep -m 15 -E 'error:|failed' "$GITHUB_WORKSPACE/tests.log" | scrub || true
+              echo '```'
+              echo "--- test errors (scrubbed) ---"
+              grep -m 15 -E 'error:|failed' "$GITHUB_WORKSPACE/tests.log" | scrub || true
+              tail -n 15 "$GITHUB_WORKSPACE/tests.log" | scrub || true
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # tests=all runs every suite as its own matrix job so one failing suite does
+  # not hide the results of the others. Each job mirrors the single-suite
+  # `tests` job above, but caches and artifacts are keyed per suite.
+  all-tests:
+    name: All tests (${{ matrix.suite }})
+    if: ${{ inputs.tests == 'all' }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: resolver
+            package: Resolver
+            cache_paths: |
+              src/Resolver/.build
+              dd
+              ~/Library/Caches/org.swift.swiftpm
+          - suite: streamer-core
+            package: StreamerCore
+            cache_paths: |
+              src/StreamerCore/.build
+              dd
+              ~/Library/Caches/org.swift.swiftpm
+          - suite: streamer-player
+            package: Streamer-Player
+            cache_paths: |
+              src/Streamer-Player/.build
+              dd
+              ~/Library/Caches/org.swift.swiftpm
+          - suite: home-feature
+            package: Features/HomeFeature
+            cache_paths: |
+              src/Features/HomeFeature/.build
+              dd
+              ~/Library/Caches/org.swift.swiftpm
+          - suite: library-feature
+            package: Features/LibraryFeature
+            cache_paths: |
+              src/Features/LibraryFeature/.build
+              dd
+              ~/Library/Caches/org.swift.swiftpm
+          - suite: settings-feature
+            package: Features/SettingsFeature
+            cache_paths: |
+              src/Features/SettingsFeature/.build
+              dd
+              ~/Library/Caches/org.swift.swiftpm
+          # The app suite runs xcodebuild test, which builds into dd only.
+          - suite: app
+            package: ""
+            cache_paths: |
+              dd
+              ~/Library/Caches/org.swift.swiftpm
+    steps:
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1.6.0
+        with:
+          xcode-version: latest-stable
+
+      - name: Download Metal Toolchain
+        run: sudo xcodebuild -downloadComponent MetalToolchain
+
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.REPOSITORY }}
+          token: ${{ secrets.REPOSITORY_GITHUB_TOKEN }}
+          ref: ${{ inputs.branch_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          # swift test --package-path builds into <package>/.build, not src/.build.
+          path: ${{ matrix.cache_paths }}
+          key: ${{ runner.os }}-xcode27-all-tests-${{ matrix.suite }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer-Player/Package.swift', 'src/StreamerCore/Package.swift', 'src/Resolver/Package.swift', 'src/Features/*/Package.swift', 'src/project.yml', 'src/Streamer.xcodeproj/project.pbxproj') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode27-all-tests-${{ matrix.suite }}-
+
+      - name: Tests
+        id: tests
+        shell: bash
+        env:
+          REPO_SLUG: ${{ secrets.REPOSITORY }}
+        run: |
+          xcodebuild -version
+          if [ "${{ matrix.suite }}" = "app" ]; then
+            xcodebuild -workspace "$GITHUB_WORKSPACE/src/Streamer.xcworkspace" \
+              -scheme Streamer-iOS \
+              -destination "platform=iOS Simulator,name=iPhone 17" \
+              -derivedDataPath "$GITHUB_WORKSPACE/dd" \
+              CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO test \
+              > "$GITHUB_WORKSPACE/tests.log" 2>&1
+          else
+            swift test --package-path "$GITHUB_WORKSPACE/src/${{ matrix.package }}" \
+              > "$GITHUB_WORKSPACE/tests.log" 2>&1
+          fi
+          ec=$?
+          echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
+          scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${REPO_SLUG##*/}#***#g" -e "s#${REPO_SLUG%%/*}#***#g"; }
+          echo "--- tests.log error lines (scrubbed) ---"
+          grep -E 'error:|failed|FAIL|✗' "$GITHUB_WORKSPACE/tests.log" | scrub | head -30 || true
+          echo "--- tests.log tail (scrubbed) ---"
+          tail -n 60 "$GITHUB_WORKSPACE/tests.log" | scrub || true
+          exit $ec
+
+      - name: Upload tests log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-tests-log-${{ matrix.suite }}
+          path: ${{ github.workspace }}/tests.log
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: always()
+        shell: bash
+        env:
+          REPO_SLUG: ${{ secrets.REPOSITORY }}
+        run: |
+          owner="${REPO_SLUG%%/*}"
+          reponame="${REPO_SLUG##*/}"
+          scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${reponame}#***#g" -e "s#${owner}#***#g"; }
+          {
+            echo "## Package tests summary — ${{ matrix.suite }}"
             echo ""
             echo "- Exit: ${{ steps.tests.outputs.exit_code }}"
             if [ -f "$GITHUB_WORKSPACE/tests.log" ]; then
