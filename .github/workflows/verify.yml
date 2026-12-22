@@ -336,28 +336,30 @@ jobs:
               src/StreamerCore/.build
               dd
               ~/Library/Caches/org.swift.swiftpm
+          # UIKit-dependent packages: macOS-host `swift test` cannot resolve
+          # UIKit, so these run through `xcodebuild test` on the iOS Simulator.
           - suite: streamer-player
             package: Streamer-Player
+            scheme: Streamer-Player
             cache_paths: |
-              src/Streamer-Player/.build
               dd
               ~/Library/Caches/org.swift.swiftpm
           - suite: home-feature
             package: Features/HomeFeature
+            scheme: HomeFeature
             cache_paths: |
-              src/Features/HomeFeature/.build
               dd
               ~/Library/Caches/org.swift.swiftpm
           - suite: library-feature
             package: Features/LibraryFeature
+            scheme: LibraryFeature
             cache_paths: |
-              src/Features/LibraryFeature/.build
               dd
               ~/Library/Caches/org.swift.swiftpm
           - suite: settings-feature
             package: Features/SettingsFeature
+            scheme: SettingsFeature
             cache_paths: |
-              src/Features/SettingsFeature/.build
               dd
               ~/Library/Caches/org.swift.swiftpm
           # The app suite runs xcodebuild test, which builds into dd only.
@@ -401,6 +403,9 @@ jobs:
           REPO_SLUG: ${{ secrets.REPOSITORY }}
         run: |
           xcodebuild -version
+          # GitHub's bash shell runs with -e; turn it off so a failing run still
+          # reports exit_code and prints the scrubbed excerpts below.
+          set +e
           if [ "${{ matrix.suite }}" = "app" ]; then
             xcodebuild -workspace "$GITHUB_WORKSPACE/src/Streamer.xcworkspace" \
               -scheme Streamer-iOS \
@@ -408,11 +413,23 @@ jobs:
               -derivedDataPath "$GITHUB_WORKSPACE/dd" \
               CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO test \
               > "$GITHUB_WORKSPACE/tests.log" 2>&1
+            ec=$?
+          elif [ -n "${{ matrix.scheme }}" ]; then
+            # UIKit-only packages: macOS-host `swift test` cannot resolve
+            # UIKit, so build and test them in the iOS Simulator SDK instead.
+            cd "$GITHUB_WORKSPACE/src/${{ matrix.package }}"
+            xcodebuild test \
+              -scheme "${{ matrix.scheme }}" \
+              -destination "platform=iOS Simulator,name=iPhone 17" \
+              -derivedDataPath "$GITHUB_WORKSPACE/dd" \
+              CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+              > "$GITHUB_WORKSPACE/tests.log" 2>&1
+            ec=$?
           else
             swift test --package-path "$GITHUB_WORKSPACE/src/${{ matrix.package }}" \
               > "$GITHUB_WORKSPACE/tests.log" 2>&1
+            ec=$?
           fi
-          ec=$?
           echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
           scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${REPO_SLUG##*/}#***#g" -e "s#${REPO_SLUG%%/*}#***#g"; }
           echo "--- tests.log error lines (scrubbed) ---"
