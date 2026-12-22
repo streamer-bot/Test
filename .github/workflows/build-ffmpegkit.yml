@@ -37,7 +37,9 @@ concurrency:
 jobs:
   build-ffmpegkit:
     name: Build FFmpegKit (${{ inputs.branch_name }})
-    runs-on: xcode-27
+    # Standard macos-26 pool (not the saturated xcode-27 larger runners):
+    # this build needs Xcode/SDKs + brew/rustup, not Xcode 27 specifically.
+    runs-on: macos-26
     timeout-minutes: 360
     steps:
       - name: Setup Xcode
