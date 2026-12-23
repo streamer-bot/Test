@@ -75,7 +75,7 @@ jobs:
         run: |
           xcodebuild -version
           Missing=()
-          for t in nasm cmake meson ninja pkg-config; do
+          for t in nasm cmake meson ninja pkg-config sdl2; do
             command -v "$t" >/dev/null 2>&1 || Missing+=("$t")
           done
           if [ ${#Missing[@]} -gt 0 ]; then
@@ -103,6 +103,7 @@ jobs:
           REPO_SLUG: ${{ secrets.REPOSITORY }}
         run: |
           set +e
+          export PATH="$HOME/.cargo/bin:$PATH"
           # build-streamer.sh is interactive (single-key confirmation);
           # feed it "y". Optional `platforms` input overrides the script's
           # platform list on this runner copy only (the #93 prep branch
