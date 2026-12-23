@@ -92,7 +92,7 @@ jobs:
           fi
           rustup toolchain install nightly --component rust-src
           rustup default nightly
-          if ! command -v cargo-c >/dev/null 2>&1; then
+          if ! command -v cargo-cinstall >/dev/null 2>&1; then
             cargo +nightly install --locked cargo-c
           fi
           nasm --version | head -1
