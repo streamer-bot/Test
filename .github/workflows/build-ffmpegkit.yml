@@ -82,12 +82,18 @@ jobs:
             echo "Installing missing tools: ${Missing[*]}"
             brew install "${Missing[@]}"
           fi
-          # libdovi is built with cargo + cargo-c (nightly, -Zbuild-std);
-          # pre-stage rustup so the plugin does not spend job time on it.
+          # libdovi is built with cargo + cargo-c on nightly (-Zbuild-std);
+          # pre-stage nightly + cargo-c unconditionally (a preinstalled
+          # stable cargo would make the plugin skip its own setup and then
+          # fail on the -Z flag).
+          export PATH="$HOME/.cargo/bin:$PATH"
           if ! command -v cargo >/dev/null 2>&1; then
             brew install rustup
-            rustup default nightly
-            cargo install cargo-c
+          fi
+          rustup toolchain install nightly --component rust-src
+          rustup default nightly
+          if ! command -v cargo-c >/dev/null 2>&1; then
+            cargo +nightly install --locked cargo-c
           fi
           nasm --version | head -1
           cmake --version | head -1
@@ -101,6 +107,7 @@ jobs:
         working-directory: src/KSPlayer/FFmpegKit
         env:
           REPO_SLUG: ${{ secrets.REPOSITORY }}
+          RUSTUP_TOOLCHAIN: nightly
         run: |
           set +e
           export PATH="$HOME/.cargo/bin:$PATH"
