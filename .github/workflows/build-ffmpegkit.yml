@@ -59,8 +59,13 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Cache cargo registry and plugin build
-        uses: actions/cache@v4
+      # Explicit restore/save (not actions/cache's implicit post-job save,
+      # which only persists on job success): a failed build must still
+      # cache the libraries it completed so the next run resumes from
+      # .Script instead of rebuilding everything from scratch.
+      - name: Restore cargo registry and plugin build
+        id: cache-restore-cargo
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -77,8 +82,9 @@ jobs:
       # prefix): the key hashes the pins/patches/script, and a stale
       # .Script restored under different pins would make the plugin skip
       # re-cloning and build the wrong sources.
-      - name: Cache FFmpegKit build tree (.Script)
-        uses: actions/cache@v4
+      - name: Restore FFmpegKit build tree (.Script)
+        id: cache-restore-script
+        uses: actions/cache/restore@v4
         with:
           path: src/KSPlayer/FFmpegKit/.Script
           key: ${{ runner.os }}-xcode27-ffmpegkit-script-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/*.swift', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
@@ -143,6 +149,27 @@ jobs:
           echo "--- build tail (scrubbed) ---"
           tail -n 30 "$GITHUB_WORKSPACE/ffmpegkit-build.log" | scrub || true
           exit $ec
+
+      # Save caches immediately after the build attempt, pass or fail, so
+      # completed libraries persist for the next trigger. Skipped only on
+      # exact-key restore hits (that key would already exist).
+      - name: Save cargo cache
+        if: always() && steps.cache-restore-cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin
+            src/KSPlayer/FFmpegKit/.build
+          key: ${{ runner.os }}-xcode27-ffmpegkit-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
+
+      - name: Save FFmpegKit build tree (.Script)
+        if: always() && steps.cache-restore-script.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: src/KSPlayer/FFmpegKit/.Script
+          key: ${{ runner.os }}-xcode27-ffmpegkit-script-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/*.swift', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
 
       - name: Verify framework slices
         if: steps.build.outputs.exit_code == '0'
