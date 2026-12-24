@@ -65,10 +65,23 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.cargo/bin
             src/KSPlayer/FFmpegKit/.build
           key: ${{ runner.os }}-xcode27-ffmpegkit-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
           restore-keys: |
             ${{ runner.os }}-xcode27-ffmpegkit-
+
+      # Cache the plugin's cloned sources + per-library build trees from
+      # succeeded libraries so a rerun resumes past completed stages
+      # instead of rebuilding everything. Exact-key only (no restore-keys
+      # prefix): the key hashes the pins/patches/script, and a stale
+      # .Script restored under different pins would make the plugin skip
+      # re-cloning and build the wrong sources.
+      - name: Cache FFmpegKit build tree (.Script)
+        uses: actions/cache@v4
+        with:
+          path: src/KSPlayer/FFmpegKit/.Script
+          key: ${{ runner.os }}-xcode27-ffmpegkit-script-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/*.swift', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
 
       - name: Install build tools
         shell: bash
