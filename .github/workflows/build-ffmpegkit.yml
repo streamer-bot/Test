@@ -89,6 +89,21 @@ jobs:
           path: src/KSPlayer/FFmpegKit/.Script
           key: ${{ runner.os }}-xcode27-ffmpegkit-script-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/*.swift', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
 
+      # The plugin skips any library/platform/arch whose thin dir already
+      # exists when `notRecompile` is passed (build-streamer.sh does).
+      # Log what the restored .Script cache will skip so runs are auditable.
+      - name: Report cached libraries
+        shell: bash
+        run: |
+          shopt -s nullglob
+          found=0
+          for lib in "$GITHUB_WORKSPACE"/src/KSPlayer/FFmpegKit/.Script/*/thin; do
+            [ -d "$lib" ] || continue
+            echo "cached: $lib"
+            found=$((found+1))
+          done
+          echo "Cached library/platform thin dirs: $found (skipped by notRecompile)"
+
       - name: Install build tools
         shell: bash
         run: |
