@@ -103,6 +103,13 @@ jobs:
             vision) scheme=Streamer-iOS;  dest="generic/platform=visionOS" ;;
           esac
           xcodebuild -version
+          # Spike branch only (#120 experiment): deployment-floor/dep changes
+          # live in project.yml and the spike branch does not commit a
+          # regenerated .xcodeproj, so regenerate it here. No-op elsewhere.
+          if [ "${{ inputs.branch_name }}" = "feature/120-aetherengine-spike" ]; then
+            if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+            xcodegen generate --spec project.yml
+          fi
           echo "Available simulators:"
           xcrun simctl list devices available 2>/dev/null | grep -E 'iPhone|Apple TV|Apple Vision' | head -40 || true
           ec=0
