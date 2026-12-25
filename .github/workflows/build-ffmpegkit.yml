@@ -72,22 +72,26 @@ jobs:
             ~/.cargo/git
             ~/.cargo/bin
             src/KSPlayer/FFmpegKit/.build
-          key: ${{ runner.os }}-xcode27-ffmpegkit-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
+          key: ${{ runner.os }}-xcode27-ffmpegkit-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            ${{ runner.os }}-xcode27-ffmpegkit-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}-
+
             ${{ runner.os }}-xcode27-ffmpegkit-
 
       # Cache the plugin's cloned sources + per-library build trees from
-      # succeeded libraries so a rerun resumes past completed stages
-      # instead of rebuilding everything. Exact-key only (no restore-keys
-      # prefix): the key hashes the pins/patches/script, and a stale
-      # .Script restored under different pins would make the plugin skip
-      # re-cloning and build the wrong sources.
+      # succeeded libraries so a rerun resumes past completed stages.
+      # The key hashes pins/patches/drivers/script (stale sources under
+      # different pins are never matched), then appends run_id-attempt so
+      # saves always persist new progress; restore falls back to the
+      # newest entry under the same input hash.
       - name: Restore FFmpegKit build tree (.Script)
         id: cache-restore-script
         uses: actions/cache/restore@v4
         with:
           path: src/KSPlayer/FFmpegKit/.Script
-          key: ${{ runner.os }}-xcode27-ffmpegkit-script-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/*.swift', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
+          key: ${{ runner.os }}-xcode27-ffmpegkit-script-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/*.swift', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-xcode27-ffmpegkit-script-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/*.swift', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}-
 
       # Create one reusable progress reporter. It is run before the build,
       # in the background while the build is active, and after the build.
@@ -283,10 +287,13 @@ jobs:
           exit $ec
 
       # Save caches immediately after the build attempt, pass or fail, so
-      # completed libraries persist for the next trigger. Skipped only on
-      # exact-key restore hits (that key would already exist).
+      # completed libraries persist for the next trigger. Saves always run
+      # (never conditioned on a restore miss): keys are timestamped so an
+      # exact-key restore hit can never suppress persisting new progress.
+      # Restore uses the exact key first, then the prefix fallback picks
+      # the newest entry saved under the same plugin inputs.
       - name: Save cargo cache
-        if: always() && steps.cache-restore-cargo.outputs.cache-hit != 'true'
+        if: always()
         uses: actions/cache/save@v4
         with:
           path: |
@@ -294,14 +301,14 @@ jobs:
             ~/.cargo/git
             ~/.cargo/bin
             src/KSPlayer/FFmpegKit/.build
-          key: ${{ runner.os }}-xcode27-ffmpegkit-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
+          key: ${{ runner.os }}-xcode27-ffmpegkit-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Save FFmpegKit build tree (.Script)
-        if: always() && steps.cache-restore-script.outputs.cache-hit != 'true'
+        if: always()
         uses: actions/cache/save@v4
         with:
           path: src/KSPlayer/FFmpegKit/.Script
-          key: ${{ runner.os }}-xcode27-ffmpegkit-script-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/*.swift', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
+          key: ${{ runner.os }}-xcode27-ffmpegkit-script-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/*.swift', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Verify framework slices
         if: steps.build.outputs.exit_code == '0'
