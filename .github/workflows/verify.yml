@@ -256,6 +256,17 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-xcode27-tests-${{ inputs.tests }}-
 
+      # Spike branch only (#120): same XcodeGen regeneration as the Build
+      # job, so the app-test target gets the raised deployment floor and
+      # current package graph instead of the committed pbxproj.
+      - name: Regenerate Xcode project (spike branch only)
+        if: ${{ inputs.branch_name == 'feature/120-aetherengine-spike' }}
+        working-directory: src
+        shell: bash
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          xcodegen generate --spec project.yml
+
       - name: Package tests
         id: tests
         shell: bash
