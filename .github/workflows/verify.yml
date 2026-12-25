@@ -252,7 +252,7 @@ jobs:
             src/StreamerCore/.build
             dd
             ~/Library/Caches/org.swift.swiftpm
-          key: ${{ runner.os }}-xcode27-tests-${{ inputs.tests }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer-Player/Package.swift', 'src/StreamerCore/Package.swift', 'src/Resolver/Package.swift', 'src/Features/AetherPlayerFeature/Package.swift', 'src/project.yml', 'src/Streamer.xcodeproj/project.pbxproj') }}
+          key: ${{ runner.os }}-xcode27-tests-${{ inputs.tests }}-${{ hashFiles('src/**/Package.resolved', 'src/Streamer-Player/Package.swift', 'src/StreamerCore/Package.swift', 'src/Resolver/Package.swift', 'src/Features/PlayerEngineKit/Package.swift', 'src/project.yml', 'src/Streamer.xcodeproj/project.pbxproj') }}
           restore-keys: |
             ${{ runner.os }}-xcode27-tests-${{ inputs.tests }}-
 
@@ -276,12 +276,13 @@ jobs:
               CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO test \
               > "$GITHUB_WORKSPACE/tests.log" 2>&1
           elif [ "${{ inputs.tests }}" = "aether-player" ]; then
-            # AetherPlayerFeature depends on Streamer-Player (Catalyst-based),
-            # so build/test it in the iOS Simulator SDK like the all-tests
+            # PlayerEngineKit is a dynamic-framework host for AetherEngine
+            # (kept separate so no TU mixes AetherLib* with Libav* modules);
+            # build/test it in the iOS Simulator SDK like the all-tests
             # scheme suites instead of macOS-host `swift test`.
-            cd "$GITHUB_WORKSPACE/src/Features/AetherPlayerFeature"
+            cd "$GITHUB_WORKSPACE/src/Features/PlayerEngineKit"
             xcodebuild test \
-              -scheme AetherPlayerFeature \
+              -scheme PlayerEngineKit \
               -destination "platform=iOS Simulator,name=iPhone 17" \
               -derivedDataPath "$GITHUB_WORKSPACE/dd" \
               CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
@@ -367,8 +368,8 @@ jobs:
           # isolated package, not linked into the app. xcodebuild on the iOS
           # Simulator like streamer-player because it depends on Streamer-Player.
           - suite: aether-player
-            package: Features/AetherPlayerFeature
-            scheme: AetherPlayerFeature
+            package: Features/PlayerEngineKit
+            scheme: PlayerEngineKit
             cache_paths: |
               dd
               ~/Library/Caches/org.swift.swiftpm
