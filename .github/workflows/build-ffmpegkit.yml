@@ -103,6 +103,11 @@ jobs:
           fi
           # Autotools stack for libzvbi's autogen.sh and friends (idempotent).
           brew install autoconf automake libtool gettext gtk-doc wget bison libtasn1
+          # Pre-clone gnulib from the GitHub mirror for libtasn1 bootstrap
+          # (its hardcoded savannah clone URL currently fails with HTTP 500).
+          if [ ! -d "$GITHUB_WORKSPACE/gnulib/.git" ]; then
+            git clone --depth 1 https://github.com/coreutils/gnulib.git "$GITHUB_WORKSPACE/gnulib"
+          fi
           # libdovi is built with cargo + cargo-c on nightly (-Zbuild-std);
           # pre-stage nightly + cargo-c unconditionally (a preinstalled
           # stable cargo would make the plugin skip its own setup and then
@@ -129,6 +134,9 @@ jobs:
         env:
           REPO_SLUG: ${{ secrets.REPOSITORY }}
           RUSTUP_TOOLCHAIN: nightly
+          # libtasn1's bootstrap clones gnulib from a hardcoded savannah URL
+          # that currently returns 500; pre-cloned mirror path (set below).
+          GNULIB_SRCDIR_OVERRIDE: ${{ github.workspace }}/gnulib
         run: |
           set +e
           export PATH="$HOME/.cargo/bin:$PATH"
