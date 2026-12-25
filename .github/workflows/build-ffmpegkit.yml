@@ -210,8 +210,11 @@ jobs:
           brew install autoconf automake libtool gettext gtk-doc wget bison libtasn1
           # Pre-clone gnulib from the GitHub mirror for libtasn1 bootstrap
           # (its hardcoded savannah clone URL currently fails with HTTP 500).
+          # Full clone (not depth 1): bootstrap checks out modules by the
+          # exact commit recorded in libtasn1's tree, which a shallow clone
+          # does not contain ("unable to read tree").
           if [ ! -d "$GITHUB_WORKSPACE/gnulib/.git" ]; then
-            git clone --depth 1 https://github.com/coreutils/gnulib.git "$GITHUB_WORKSPACE/gnulib"
+            git clone --filter=blob:none https://github.com/coreutils/gnulib.git "$GITHUB_WORKSPACE/gnulib"
           fi
           # libdovi is built with cargo + cargo-c on nightly (-Zbuild-std);
           # pre-stage nightly + cargo-c unconditionally (a preinstalled
