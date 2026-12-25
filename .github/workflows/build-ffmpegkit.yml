@@ -89,20 +89,110 @@ jobs:
           path: src/KSPlayer/FFmpegKit/.Script
           key: ${{ runner.os }}-xcode27-ffmpegkit-script-${{ hashFiles('src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/main.swift', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/patch/**', 'src/KSPlayer/FFmpegKit/Plugins/BuildFFmpeg/*.swift', 'src/KSPlayer/FFmpegKit/build-streamer.sh') }}
 
-      # The plugin skips any library/platform/arch whose thin dir already
-      # exists when `notRecompile` is passed (build-streamer.sh does).
-      # Log what the restored .Script cache will skip so runs are auditable.
-      - name: Report cached libraries
+      # Create one reusable progress reporter. It is run before the build,
+      # in the background while the build is active, and after the build.
+      # It identifies the currently-building library/platform/architecture
+      # from recent build-log lines and from the newest .Script activity.
+      - name: Create FFmpegKit progress reporter
         shell: bash
         run: |
-          shopt -s nullglob
-          found=0
-          for lib in "$GITHUB_WORKSPACE"/src/KSPlayer/FFmpegKit/.Script/*/thin; do
-            [ -d "$lib" ] || continue
-            echo "cached: $lib"
-            found=$((found+1))
-          done
-          echo "Cached library/platform thin dirs: $found (skipped by notRecompile)"
+          cat > "$GITHUB_WORKSPACE/ffmpegkit-progress.py" <<'PY'
+          import os, re, sys, time
+          from pathlib import Path
+
+          root = Path(os.environ["GITHUB_WORKSPACE"]) / "src/KSPlayer/FFmpegKit"
+          script = root / ".Script"
+          log = Path(os.environ["GITHUB_WORKSPACE"]) / "ffmpegkit-build.log"
+          expected = []
+          for line in (root / "build-streamer.sh").read_text().splitlines():
+              m = re.search(r"enable-([A-Za-z0-9_-]+)", line)
+              if m:
+                  expected.append(m.group(1))
+          platforms = ["macos", "ios", "isimulator", "tvos", "tvsimulator", "maccatalyst", "xros", "xrsimulator"]
+          special = {"vulkan"}
+
+          def completed(name):
+              if name in special:
+                  return [] if (root / "Sources/MoltenVK.xcframework").exists() else []
+              base = script / name
+              if not base.exists():
+                  return []
+              return [p for p in platforms if (base / p / "thin").exists() and any((base / p / "thin").iterdir())]
+
+          def current_item():
+              # Prefer explicit .Script clone/scratch/thin paths in recent log lines.
+              try:
+                  lines = log.read_text(errors="ignore").splitlines()[-400:]
+              except Exception:
+                  lines = []
+              pats = [
+                  r"\.Script/([^/\s]+)/([^/\s]+)/(?:scratch|thin)/([^/\s.log]+)",
+                  r"\.Script/([^/\s]+)-[^/\s]+/(?:scratch|thin)/([^/\s.log]+)",
+                  r"Cloning into '[^']*\.Script/([^/-]+)",
+                  r"(?:^|/)([A-Za-z0-9_-]+) (?:ios|isimulator|tvos|tvsimulator|macos|maccatalyst|xros|xrsimulator)(?:\b|/)",
+              ]
+              for line in reversed(lines):
+                  clean = re.sub(r"\x1b\[[0-9;]*m", "", line)
+                  m = re.search(pats[0], clean)
+                  if m:
+                      return f"{m.group(1)} / {m.group(2)} / {m.group(3)}"
+                  m = re.search(pats[1], clean)
+                  if m:
+                      return f"{m.group(1)} / building"
+                  m = re.search(pats[2], clean)
+                  if m:
+                      return f"{m.group(1)} / cloning"
+              # Fallback: newest thin/scratch clone directory activity.
+              candidates = []
+              if script.exists():
+                  for p in script.iterdir():
+                      try:
+                          candidates.append((p.stat().st_mtime, p.name))
+                      except Exception:
+                          pass
+              if candidates:
+                  return sorted(candidates)[-1][1] + " / active .Script activity"
+              return "not started / no .Script activity yet"
+
+          def report(label):
+              title = f"=== FFmpegKit progress: {label} ==="
+              print(title, flush=True)
+              print(f"NOW BUILDING: {current_item()}", flush=True)
+              total = current = 0
+              for name in expected:
+                  if name in special:
+                      total += 1
+                      ok = (root / "Sources/MoltenVK.xcframework").exists()
+                      current += bool(ok)
+                      print(f"{'DONE ' if ok else 'TODO '} {name} (MoltenVK.xcframework {'present' if ok else 'missing'})", flush=True)
+                      continue
+                  done = completed(name)
+                  total += len(platforms)
+                  current += len(done)
+                  missing = [p for p in platforms if p not in done]
+                  state = "DONE " if not missing else ("PART " if done else "TODO ")
+                  print(f"{state} {name}: done=[{', '.join(done) or '-'}] missing=[{', '.join(missing) or '-'}]", flush=True)
+              print(f"TOTAL {current}/{total} platform builds present", flush=True)
+              print(f"cache-hit(script)={os.environ.get('CACHE_SCRIPT_HIT','')}", flush=True)
+
+          mode = sys.argv[1] if len(sys.argv) > 1 else "once"
+          if mode == "watch":
+              label = sys.argv[2] if len(sys.argv) > 2 else "building"
+              while True:
+                  report(label)
+                  sys.stdout.flush()
+                  time.sleep(30)
+          else:
+              report(sys.argv[1] if len(sys.argv) > 1 else "snapshot")
+          PY
+
+      # The plugin skips any library/platform/arch whose thin dir already
+      # exists when `notRecompile` is passed (build-streamer.sh does).
+      - name: Report cached libraries and missing items
+        shell: bash
+        env:
+          CACHE_SCRIPT_HIT: ${{ steps.cache-restore-script.outputs.cache-hit }}
+        run: python3 "$GITHUB_WORKSPACE/ffmpegkit-progress.py" "cache restore point"
 
       - name: Install build tools
         shell: bash
@@ -163,8 +253,24 @@ jobs:
             sed -i '' "s/platforms=[^ ]*/platforms=${{ inputs.platforms }}/" ./build-streamer.sh
             grep -n "platforms=" ./build-streamer.sh
           fi
-          printf 'y\n' | ./build-streamer.sh > "$GITHUB_WORKSPACE/ffmpegkit-build.log" 2>&1
+          printf 'y\n' | ./build-streamer.sh > "$GITHUB_WORKSPACE/ffmpegkit-build.log" 2>&1 &
+          build_pid=$!
+          echo "FFmpegKit build started (pid=$build_pid); printing progress every 30s"
+          python3 "$GITHUB_WORKSPACE/ffmpegkit-progress.py" watch "building" &
+          progress_pid=$!
+          wait "$build_pid"
           ec=$?
+          kill "$progress_pid" 2>/dev/null || true
+          wait "$progress_pid" 2>/dev/null || true
+          echo "--- FFmpegKit final progress report ---"
+          CACHE_SCRIPT_HIT="${{ steps.cache-restore-script.outputs.cache-hit }}" python3 "$GITHUB_WORKSPACE/ffmpegkit-progress.py" "build finished (exit=$ec)"
+          {
+            echo "## FFmpegKit final progress"
+            echo ""
+            echo '```text'
+            CACHE_SCRIPT_HIT="${{ steps.cache-restore-script.outputs.cache-hit }}" python3 "$GITHUB_WORKSPACE/ffmpegkit-progress.py" "build finished (exit=$ec)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
           scrub() { sed -e "s#${REPO_SLUG}#***#g" -e "s#${REPO_SLUG##*/}#***#g" -e "s#${REPO_SLUG%%/*}#***#g"; }
           echo "--- build errors (scrubbed) ---"
