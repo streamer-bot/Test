@@ -35,6 +35,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Deletes this repo's completed runs older than 24h (logs + artifacts)
+  # so Verify/FFmpegKit history does not accumulate. Parallel, non-gating,
+  # and scoped `actions: write` to this job only. In-progress and the
+  # current run are never touched.
+  cleanup-old-runs:
+    name: Delete runs older than 1 day
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Delete completed runs older than 24 hours
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          cutoff="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+          echo "Deleting completed runs created before ${cutoff} (current run ${GITHUB_RUN_ID} excluded)"
+
+          # Collect first, delete second: deleting while paginating would
+          # shift later pages and skip runs.
+          gh api --paginate --slurp "repos/${GH_REPO}/actions/runs?per_page=100" > "${RUNNER_TEMP}/runs.json"
+          mapfile -t ids < <(jq -r --arg cutoff "${cutoff}" --argjson current "${GITHUB_RUN_ID}" \
+            '.[].workflow_runs[] | select(.status == "completed" and .created_at < $cutoff and .id != $current) | .id' \
+            "${RUNNER_TEMP}/runs.json")
+
+          deleted=0; failed=0
+          for id in "${ids[@]}"; do
+            if gh api -X DELETE "repos/${GH_REPO}/actions/runs/${id}" >/dev/null; then
+              deleted=$((deleted + 1)); echo "deleted run ${id}"
+            else
+              failed=$((failed + 1)); echo "::warning::could not delete run ${id} (may already be gone)"
+            fi
+          done
+          echo "Deleted ${deleted} run(s); ${failed} failure(s)."
+          {
+            echo "## Run cleanup"
+            echo "- Deleted ${deleted} completed run(s) older than 24h; ${failed} failure(s)."
+            echo "- Cutoff: ${cutoff}"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
   build-ffmpegkit:
     name: Build FFmpegKit (${{ inputs.branch_name }})
     # xcode-27 pool (same as Verify; macos-26 acquisitions failed repeatedly
