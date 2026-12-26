@@ -140,10 +140,13 @@ jobs:
           REPO_SLUG: ${{ secrets.REPOSITORY }}
         run: |
           case "${{ matrix.platform }}" in
-            ios)    scheme=Streamer-iOS;  dest="platform=iOS Simulator,name=iPhone 17" ;;
-            tvos)   scheme=Streamer-tvOS; dest="generic/platform=tvOS Simulator" ;;
-            mac)    scheme=Streamer-iOS;  dest="generic/platform=macOS,variant=Mac Catalyst" ;;
-            vision) scheme=Streamer-iOS;  dest="generic/platform=visionOS" ;;
+            ios)    scheme=Streamer-iOS;  dest="platform=iOS Simulator,name=iPhone 17"; archs="" ;;
+            # LibDovi/FFmpegBuild ship arm64-only tvOS-simulator slices (no
+            # x86_64); a generic tvOS Simulator destination builds x86_64 too
+            # and fails to link. Build arm64 only (Apple Silicon sims).
+            tvos)   scheme=Streamer-tvOS; dest="generic/platform=tvOS Simulator"; archs="ARCHS=arm64 ONLY_ACTIVE_ARCH=YES" ;;
+            mac)    scheme=Streamer-iOS;  dest="generic/platform=macOS,variant=Mac Catalyst"; archs="" ;;
+            vision) scheme=Streamer-iOS;  dest="generic/platform=visionOS"; archs="" ;;
           esac
           xcodebuild -version
           # Spike branch only (#120 experiment): deployment-floor/dep changes
@@ -157,7 +160,7 @@ jobs:
           xcrun simctl list devices available 2>/dev/null | grep -E 'iPhone|Apple TV|Apple Vision' | head -40 || true
           ec=0
           xcodebuild -workspace Streamer.xcworkspace -scheme "$scheme" \
-            -destination "$dest" \
+            -destination "$dest" $archs \
             -derivedDataPath "$GITHUB_WORKSPACE/dd" \
             CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= \
             build > "$GITHUB_WORKSPACE/build.log" 2>&1 || ec=$?
