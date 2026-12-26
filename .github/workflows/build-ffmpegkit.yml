@@ -393,12 +393,25 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - name: Collect per-library logs
+        if: always()
+        shell: bash
+        run: |
+          # The plugin sends each library's subprocess output to
+          # .Script/<lib>-<version>.log (e.g. vulkan-v1.3.0.log holds the
+          # real xcodebuild diagnostics that the top-level log lacks).
+          mkdir -p "$GITHUB_WORKSPACE/ffmpegkit-logs"
+          cp "$GITHUB_WORKSPACE/ffmpegkit-build.log" "$GITHUB_WORKSPACE/ffmpegkit-logs/" 2>/dev/null || true
+          find src/KSPlayer/FFmpegKit/.Script -maxdepth 1 -name "*.log" -exec cp {} "$GITHUB_WORKSPACE/ffmpegkit-logs/" \; 2>/dev/null || true
+          find src/KSPlayer/FFmpegKit/.Script -maxdepth 3 -name "dependenciesbuild.log" -exec cp {} "$GITHUB_WORKSPACE/ffmpegkit-logs/" \; 2>/dev/null || true
+          ls -la "$GITHUB_WORKSPACE/ffmpegkit-logs" || true
+
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ffmpegkit-build-log
-          path: ${{ github.workspace }}/ffmpegkit-build.log
+          path: ${{ github.workspace }}/ffmpegkit-logs
           retention-days: 7
           if-no-files-found: ignore
 
