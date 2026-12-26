@@ -292,6 +292,9 @@ jobs:
           # libtasn1's bootstrap clones gnulib from a hardcoded savannah URL
           # that currently returns 500; pre-cloned mirror path (set below).
           GNULIB_SRCDIR_OVERRIDE: ${{ github.workspace }}/gnulib
+          # Build the most recently fixed module first (MoltenVK destinations
+          # were the last failure); update this when the failure moves.
+          FIRST_LIBS: vulkan
         run: |
           set +e
           export PATH="$HOME/.cargo/bin:$PATH"
