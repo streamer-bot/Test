@@ -1,0 +1,33 @@
+name: Pack iOS SDK (Paron)
+
+# One-off helper: packs the iOS SDK from the runner's Xcode with
+# `paron sdk pack` and uploads it as a short-lived artifact, so a Linux
+# box can run Paron compile checks locally. Delete the run (and its
+# artifact) after downloading; the SDK copy must not be redistributed.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  pack:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: maxim-lobanov/setup-xcode@v1.6.0
+        with:
+          xcode-version: latest-stable
+      - name: Install Paron
+        run: curl -fsSL https://paron.dev/install.sh | sh -s -- -y
+      - name: Pack the iOS SDK
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          xcodebuild -version
+          swiftc --version
+          paron --version
+          paron sdk pack
+          ls -lh ios-sdk-*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-sdk
+          path: ios-sdk-*.tar.gz
+          retention-days: 1
