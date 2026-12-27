@@ -402,11 +402,17 @@ jobs:
         run: |
           # The plugin sends each library's subprocess output to
           # .Script/<lib>-<version>.log (e.g. vulkan-v1.3.0.log holds the
-          # real xcodebuild diagnostics that the top-level log lacks).
+          # real xcodebuild diagnostics that the top-level log lacks), and
+          # per-platform scratch logs under .Script/<lib>/<platform>/scratch/
+          # (e.g. meson compile output for libplacebo). Collect all of them,
+          # flattened with path-derived names to avoid collisions.
           mkdir -p "$GITHUB_WORKSPACE/ffmpegkit-logs"
           cp "$GITHUB_WORKSPACE/ffmpegkit-build.log" "$GITHUB_WORKSPACE/ffmpegkit-logs/" 2>/dev/null || true
-          find src/KSPlayer/FFmpegKit/.Script -maxdepth 1 -name "*.log" -exec cp {} "$GITHUB_WORKSPACE/ffmpegkit-logs/" \; 2>/dev/null || true
-          find src/KSPlayer/FFmpegKit/.Script -maxdepth 3 -name "dependenciesbuild.log" -exec cp {} "$GITHUB_WORKSPACE/ffmpegkit-logs/" \; 2>/dev/null || true
+          find src/KSPlayer/FFmpegKit/.Script -name "*.log" | while IFS= read -r f; do
+            rel="${f#src/KSPlayer/FFmpegKit/.Script/}"
+            flat="$(echo "$rel" | tr '/' '_')"
+            cp "$f" "$GITHUB_WORKSPACE/ffmpegkit-logs/$flat" 2>/dev/null || true
+          done
           ls -la "$GITHUB_WORKSPACE/ffmpegkit-logs" || true
 
       - name: Upload build log
