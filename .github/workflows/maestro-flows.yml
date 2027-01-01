@@ -265,7 +265,7 @@ jobs:
           CASES: ${{ matrix.cases }}
         run: |
           export PATH="$HOME/.maestro/bin:$PATH"
-          export QA_PREBUILT_REVISION="$(tr -d '[:space:]' < prebuilt/revision.txt)"
+          export QA_PREBUILT_REVISION="$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/prebuilt/revision.txt")"
           xcodebuild -version
           args=()
           IFS=',' read -ra case_list <<< "$CASES"
