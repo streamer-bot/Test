@@ -129,11 +129,14 @@ jobs:
         run: |
           xcodebuild -version
           ec=0
+          # Ad-hoc signing (CODE_SIGN_IDENTITY=-): runners have no signing
+          # identity, and run-maestro inspects the app's entitlements,
+          # which a fully unsigned app cannot provide.
           xcodebuild -workspace Streamer.xcworkspace -scheme Streamer-iOS \
             -configuration Debug \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath "$GITHUB_WORKSPACE/dd" \
-            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
             build > "$GITHUB_WORKSPACE/build.log" 2>&1 || ec=$?
           echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
           if [ $ec -ne 0 ]; then
