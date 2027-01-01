@@ -131,6 +131,12 @@ jobs:
         shell: bash
         run: |
           xcodebuild -version
+          # The SFGiantBaker binary plug-in fails Xcode's fingerprint
+          # validation on this runner image (instant BUILD FAILED, no
+          # compiler errors). Skip that validation like other CI setups
+          # do; the plug-in still runs during the build. (Key spelling
+          # is Xcode's own.)
+          defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
           ec=0
           # Ad-hoc signing (CODE_SIGN_IDENTITY=-): runners have no signing
           # identity, and run-maestro inspects the app's entitlements,
