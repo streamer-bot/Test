@@ -97,7 +97,10 @@ jobs:
       - name: Setup Xcode
         uses: maxim-lobanov/setup-xcode@v1.6.0
         with:
-          xcode-version: latest-stable
+          # Pinned, not latest-stable: Xcode 27.3 RC fails SwiftPM
+          # plug-in validation (SFGiantBaker) on this workspace, and
+          # 27.2 is the toolchain the Maestro runner was verified on.
+          xcode-version: "27.2"
 
       - name: Download Metal Toolchain
         run: sudo xcodebuild -downloadComponent MetalToolchain
@@ -175,7 +178,10 @@ jobs:
       - name: Setup Xcode
         uses: maxim-lobanov/setup-xcode@v1.6.0
         with:
-          xcode-version: latest-stable
+          # Pinned, not latest-stable: Xcode 27.3 RC fails SwiftPM
+          # plug-in validation (SFGiantBaker) on this workspace, and
+          # 27.2 is the toolchain the Maestro runner was verified on.
+          xcode-version: "27.2"
 
       - name: Download Metal Toolchain
         run: sudo xcodebuild -downloadComponent MetalToolchain
