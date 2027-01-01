@@ -88,9 +88,81 @@ jobs:
               output.write(f"matrix={json.dumps({'include': include})}\n")
           PY
 
+  build-app:
+    name: Build app once
+    needs: plan
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1.6.0
+        with:
+          xcode-version: latest-stable
+
+      - name: Download Metal Toolchain
+        run: sudo xcodebuild -downloadComponent MetalToolchain
+
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.REPOSITORY }}
+          token: ${{ secrets.REPOSITORY_GITHUB_TOKEN }}
+          ref: ${{ inputs.branch_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            dd
+            src/.build
+          key: ${{ runner.os }}-xcode27-maestro-build-${{ hashFiles('src/**/Package.resolved', 'src/Streamer.xcodeproj/project.pbxproj', 'src/project.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode27-maestro-build-
+
+      - name: Build Streamer-iOS
+        id: build
+        working-directory: src
+        shell: bash
+        run: |
+          xcodebuild -version
+          ec=0
+          xcodebuild -workspace Streamer.xcworkspace -scheme Streamer-iOS \
+            -configuration Debug \
+            -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -derivedDataPath "$GITHUB_WORKSPACE/dd" \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= \
+            build > "$GITHUB_WORKSPACE/build.log" 2>&1 || ec=$?
+          echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
+          if [ $ec -ne 0 ]; then
+            grep -m 30 'error:' "$GITHUB_WORKSPACE/build.log" || true
+            tail -n 30 "$GITHUB_WORKSPACE/build.log" || true
+          fi
+          exit $ec
+
+      - name: Pack app artifact
+        if: success()
+        run: |
+          app="$GITHUB_WORKSPACE/dd/Build/Products/Debug-iphonesimulator/Streamer.app"
+          test -f "$app/Info.plist"
+          tar -czf "$GITHUB_WORKSPACE/streamer-app.tar.gz" -C "$GITHUB_WORKSPACE/dd/Build/Products/Debug-iphonesimulator" Streamer.app
+          ls -lh "$GITHUB_WORKSPACE/streamer-app.tar.gz"
+
+      - name: Upload app artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: streamer-app
+          path: streamer-app.tar.gz
+          if-no-files-found: error
+          # Already gzipped; don't spend minutes recompressing.
+          compression-level: 0
+
   maestro:
     name: Maestro shard ${{ matrix.shard }}
-    needs: plan
+    needs: [plan, build-app]
     runs-on: xcode-27
     timeout-minutes: 120
     strategy:
@@ -121,18 +193,18 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Cache dependencies
-        uses: actions/cache@v4
+      - name: Download app artifact
+        uses: actions/download-artifact@v4
         with:
-          # dd is the parent of the -derivedDataPath run-maestro uses
-          # ($XCSLOT_DERIVED_DATA/Maestro); caching it across shards
-          # makes all but the first run skip most of the build.
-          path: |
-            dd
-            src/.build
-          key: ${{ runner.os }}-xcode27-maestro-${{ hashFiles('src/**/Package.resolved', 'src/Streamer.xcodeproj/project.pbxproj', 'src/project.yml') }}
-          restore-keys: |
-            ${{ runner.os }}-xcode27-maestro-
+          name: streamer-app
+          path: prebuilt-download
+
+      - name: Unpack app artifact
+        run: |
+          mkdir -p prebuilt
+          tar -xzf prebuilt-download/streamer-app.tar.gz -C prebuilt
+          test -f prebuilt/Streamer.app/Info.plist
+          ls -ld prebuilt/Streamer.app
 
       - name: Install Maestro 2.14.0 and ffmpeg
         run: |
@@ -165,7 +237,8 @@ jobs:
         env:
           QA_CI: "1"
           QA_RUNTIME: ${{ steps.runtime.outputs.runtime }}
-          XCSLOT_DERIVED_DATA: ${{ github.workspace }}/dd
+          QA_PREBUILT_APP: ${{ github.workspace }}/prebuilt/Streamer.app
+          XCSLOT_DERIVED_DATA: ${{ github.workspace }}/xcslot
           QA_EVIDENCE_DIR: ${{ github.workspace }}/maestro-evidence
           CASES: ${{ matrix.cases }}
         run: |
