@@ -239,13 +239,18 @@ jobs:
         id: runtime
         run: |
           runtime="$(python3 - <<'PY'
-          import json, subprocess, sys
+          import json, re, subprocess, sys
           data = json.loads(subprocess.check_output(
               ["xcrun", "simctl", "list", "runtimes", "-j"], text=True))
-          ios = [r for r in data["runtimes"] if r["name"].startswith("iOS") and r.get("isAvailable")]
+          # Plain iOS-<major>-<minor> runtimes only: suffixed variants
+          # (e.g. iOS-27-2-iPhone19-4) reject unrelated device types
+          # at simctl create time.
+          ios = [r for r in data["runtimes"]
+                 if r.get("isAvailable")
+                 and re.fullmatch(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-\d+-\d+", r["identifier"])]
           if not ios:
-              sys.exit("no available iOS runtime")
-          ios.sort(key=lambda r: [int(x) for x in r["name"].split()[1].split(".")])
+              sys.exit("no available plain iOS runtime")
+          ios.sort(key=lambda r: [int(x) for x in r["identifier"].rsplit("-", 2)[1:]])
           print(ios[-1]["identifier"])
           PY
           )"
