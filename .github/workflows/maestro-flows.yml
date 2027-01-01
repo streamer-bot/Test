@@ -153,7 +153,12 @@ jobs:
         run: |
           app="$GITHUB_WORKSPACE/dd/Build/Products/Debug-iphonesimulator/Streamer.app"
           test -f "$app/Info.plist"
-          tar -czf "$GITHUB_WORKSPACE/streamer-app.tar.gz" -C "$GITHUB_WORKSPACE/dd/Build/Products/Debug-iphonesimulator" Streamer.app
+          # Pack the source revision with the app so shards can prove
+          # the artifact matches their checkout (QA_PREBUILT_REVISION).
+          git -C "$GITHUB_WORKSPACE/src" rev-parse HEAD > "$GITHUB_WORKSPACE/revision.txt"
+          tar -czf "$GITHUB_WORKSPACE/streamer-app.tar.gz" \
+            -C "$GITHUB_WORKSPACE/dd/Build/Products/Debug-iphonesimulator" Streamer.app \
+            -C "$GITHUB_WORKSPACE" revision.txt
           ls -lh "$GITHUB_WORKSPACE/streamer-app.tar.gz"
 
       - name: Upload app artifact
@@ -213,6 +218,8 @@ jobs:
           mkdir -p prebuilt
           tar -xzf prebuilt-download/streamer-app.tar.gz -C prebuilt
           test -f prebuilt/Streamer.app/Info.plist
+          test -f prebuilt/revision.txt
+          cat prebuilt/revision.txt
           ls -ld prebuilt/Streamer.app
 
       - name: Install Maestro 2.14.0 and ffmpeg
@@ -252,6 +259,7 @@ jobs:
           CASES: ${{ matrix.cases }}
         run: |
           export PATH="$HOME/.maestro/bin:$PATH"
+          export QA_PREBUILT_REVISION="$(tr -d '[:space:]' < prebuilt/revision.txt)"
           xcodebuild -version
           args=()
           IFS=',' read -ra case_list <<< "$CASES"
