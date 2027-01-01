@@ -1,0 +1,220 @@
+name: Maestro flows
+
+# Runs the Streamer app's Maestro flows (issue #78) on the real
+# Streamer-iOS simulator build. Flows are sharded across parallel
+# runners, but each shard runs sequentially on its own runner with
+# its own simulator and fixture server: scripts/qa/run-maestro
+# slices the fixture-server ledger per flow and resets the app
+# between flows, which is only sound without interleaving.
+on:
+  workflow_dispatch:
+    inputs:
+      branch_name:
+        description: "Streamer source branch"
+        required: true
+        type: string
+        default: "feature/78-maestro-e2e-pr"
+      suite:
+        description: "Flow suite to run (see scripts/qa/run-maestro)"
+        required: true
+        type: choice
+        default: "smoke"
+        options:
+          - smoke
+          - flows
+          - regression
+      shards:
+        description: "Number of parallel shards (runners)"
+        required: true
+        type: string
+        default: "3"
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.REPOSITORY }}
+          token: ${{ secrets.REPOSITORY_GITHUB_TOKEN }}
+          ref: ${{ inputs.branch_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Build shard matrix
+        id: plan
+        working-directory: src
+        env:
+          SUITE: ${{ inputs.suite }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          suite = os.environ["SUITE"]
+          shards = max(1, int(os.environ["SHARDS"]))
+          flows = sorted(p.stem for p in Path(".maestro/flows").glob("*.yaml"))
+          if suite == "smoke":
+              # Mirrors the smoke list in scripts/qa/run-maestro.
+              wanted = ["00-onboarding-continue", "01-launch-home", "02-tabs-navigation",
+                        "03-settings-hub", "07-settings-trakt-simkl"]
+              cases = [f for f in wanted if f + ".yaml" in {f + ".yaml" for f in flows}]
+          elif suite == "flows":
+              cases = flows
+          else:  # regression: flows + journeys (faults stay separate runs)
+              journeys = sorted({p.stem.split("-")[0] for p in Path(".maestro/journeys").glob("*.yaml")})
+              cases = flows + journeys
+          if not cases:
+              raise SystemExit(f"no flows found for suite {suite}")
+          buckets = [[] for _ in range(min(shards, len(cases)))]
+          for index, case in enumerate(cases):
+              buckets[index % len(buckets)].append(case)
+          include = [{"shard": i, "cases": ",".join(bucket)}
+                     for i, bucket in enumerate(buckets) if bucket]
+          print(f"suite={suite} cases={len(cases)} shards={len(include)}")
+          for entry in include:
+              print(f"  shard {entry['shard']}: {entry['cases']}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"matrix={json.dumps({'include': include})}\n")
+          PY
+
+  maestro:
+    name: Maestro shard ${{ matrix.shard }}
+    needs: plan
+    runs-on: xcode-27
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1.6.0
+        with:
+          xcode-version: latest-stable
+
+      - name: Download Metal Toolchain
+        run: sudo xcodebuild -downloadComponent MetalToolchain
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.REPOSITORY }}
+          token: ${{ secrets.REPOSITORY_GITHUB_TOKEN }}
+          ref: ${{ inputs.branch_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          # dd is the parent of the -derivedDataPath run-maestro uses
+          # ($XCSLOT_DERIVED_DATA/Maestro); caching it across shards
+          # makes all but the first run skip most of the build.
+          path: |
+            dd
+            src/.build
+          key: ${{ runner.os }}-xcode27-maestro-${{ hashFiles('src/**/Package.resolved', 'src/Streamer.xcodeproj/project.pbxproj', 'src/project.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode27-maestro-
+
+      - name: Install Maestro 2.14.0 and ffmpeg
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then brew install ffmpeg; fi
+          MAESTRO_VERSION=2.14.0 curl -fsSL https://get.maestro.mobile.dev | bash
+          export PATH="$HOME/.maestro/bin:$PATH"
+          maestro --version
+
+      - name: Pick simulator runtime
+        id: runtime
+        run: |
+          runtime="$(python3 - <<'PY'
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(
+              ["xcrun", "simctl", "list", "runtimes", "-j"], text=True))
+          ios = [r for r in data["runtimes"] if r["name"].startswith("iOS") and r.get("isAvailable")]
+          if not ios:
+              sys.exit("no available iOS runtime")
+          ios.sort(key=lambda r: [int(x) for x in r["name"].split()[1].split(".")])
+          print(ios[-1]["identifier"])
+          PY
+          )"
+          echo "runtime=$runtime" >> "$GITHUB_OUTPUT"
+          echo "QA runtime: $runtime"
+
+      - name: Run Maestro shard
+        id: maestro
+        working-directory: src
+        shell: bash
+        env:
+          QA_CI: "1"
+          QA_RUNTIME: ${{ steps.runtime.outputs.runtime }}
+          XCSLOT_DERIVED_DATA: ${{ github.workspace }}/dd
+          QA_EVIDENCE_DIR: ${{ github.workspace }}/maestro-evidence
+          CASES: ${{ matrix.cases }}
+        run: |
+          export PATH="$HOME/.maestro/bin:$PATH"
+          xcodebuild -version
+          args=()
+          IFS=',' read -ra case_list <<< "$CASES"
+          for case_name in "${case_list[@]}"; do
+            args+=(--case "$case_name")
+          done
+          echo "Cases: ${case_list[*]}"
+          ec=0
+          python3 scripts/qa/run-maestro "${args[@]}" \
+            > "$GITHUB_WORKSPACE/maestro.log" 2>&1 || ec=$?
+          echo "exit_code=$ec" >> "$GITHUB_OUTPUT"
+          tail -n 40 "$GITHUB_WORKSPACE/maestro.log" || true
+          exit $ec
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-evidence-shard-${{ matrix.shard }}
+          path: maestro-evidence
+          if-no-files-found: ignore
+
+      - name: Upload Maestro log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-log-shard-${{ matrix.shard }}
+          path: maestro.log
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Maestro shard ${{ matrix.shard }} — ${{ inputs.suite }}"
+            echo ""
+            echo "- Cases: ${{ matrix.cases }}"
+            echo "- Exit: ${{ steps.maestro.outputs.exit_code }}"
+            echo "- Runtime: ${{ steps.runtime.outputs.runtime }}"
+            for result in maestro-evidence/*/results.json; do
+              [ -f "$result" ] || continue
+              echo ""
+              echo '```json'
+              python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({"revision": d.get("revision"), "xcode": d.get("xcode"), "maestro": d.get("maestro"), "results": d.get("results")}, indent=2))' "$result" || true
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
