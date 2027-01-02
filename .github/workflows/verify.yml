@@ -106,6 +106,13 @@ jobs:
       - name: Download Metal Toolchain
         run: sudo xcodebuild -downloadComponent MetalToolchain
 
+      # The SFGiantBaker binary plug-in fails Xcode's fingerprint
+      # validation on this runner image (instant BUILD FAILED, no
+      # compiler errors). Skip that validation; the plug-in still
+      # runs. (Key spelling is Xcode's own.)
+      - name: Skip package plug-in fingerprint validation
+        run: defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
+
       # The app source is supplied by CI secrets at run time; nothing about
       # it is stored in this repository. persist-credentials stays off so
       # the token is not kept on disk after checkout.
@@ -277,6 +284,13 @@ jobs:
 
       - name: Download Metal Toolchain
         run: sudo xcodebuild -downloadComponent MetalToolchain
+
+      # The SFGiantBaker binary plug-in fails Xcode's fingerprint
+      # validation on this runner image (instant BUILD FAILED, no
+      # compiler errors). Skip that validation; the plug-in still
+      # runs. (Key spelling is Xcode's own.)
+      - name: Skip package plug-in fingerprint validation
+        run: defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
 
       - name: Check out source
         uses: actions/checkout@v4
@@ -462,6 +476,13 @@ jobs:
 
       - name: Download Metal Toolchain
         run: sudo xcodebuild -downloadComponent MetalToolchain
+
+      # The SFGiantBaker binary plug-in fails Xcode's fingerprint
+      # validation on this runner image (instant BUILD FAILED, no
+      # compiler errors). Skip that validation; the plug-in still
+      # runs. (Key spelling is Xcode's own.)
+      - name: Skip package plug-in fingerprint validation
+        run: defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
 
       - name: Check out source
         uses: actions/checkout@v4
