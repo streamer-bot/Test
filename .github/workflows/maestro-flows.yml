@@ -28,6 +28,11 @@ on:
         required: true
         type: string
         default: "3"
+      use_cache:
+        description: "Reuse the app built for this exact source revision, if cached"
+        required: true
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -102,9 +107,6 @@ jobs:
           # 27.2 is the toolchain the Maestro runner was verified on.
           xcode-version: "27.2"
 
-      - name: Download Metal Toolchain
-        run: sudo xcodebuild -downloadComponent MetalToolchain
-
       - name: Check out source
         uses: actions/checkout@v4
         with:
@@ -115,7 +117,37 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Resolve source revision
+        id: sha
+        run: echo "sha=$(git -C src rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # The packed app is cached by exact source revision: re-dispatching
+      # any suite on the same commit skips the build entirely. The
+      # revision.txt inside the tar still has to match each shard's
+      # checkout, so a stale cache entry can never be tested silently.
+      # Set use_cache=false on dispatch to force a rebuild.
+      - name: Restore cached app artifact
+        if: ${{ inputs.use_cache }}
+        id: appcache
+        uses: actions/cache@v4
+        with:
+          path: streamer-app.tar.gz
+          key: ${{ runner.os }}-maestro-app-${{ steps.sha.outputs.sha }}-xcode27.2
+
+      - name: Report app cache
+        run: |
+          if [ "${{ steps.appcache.outputs.cache-hit }}" = "true" ]; then
+            echo "Reusing cached Streamer.app for ${{ steps.sha.outputs.sha }}"
+          else
+            echo "No cached app for ${{ steps.sha.outputs.sha }}; building"
+          fi
+
+      - name: Download Metal Toolchain
+        if: ${{ !inputs.use_cache || steps.appcache.outputs.cache-hit != 'true' }}
+        run: sudo xcodebuild -downloadComponent MetalToolchain
+
       - name: Cache dependencies
+        if: ${{ !inputs.use_cache || steps.appcache.outputs.cache-hit != 'true' }}
         uses: actions/cache@v4
         with:
           path: |
@@ -126,6 +158,7 @@ jobs:
             ${{ runner.os }}-xcode27-maestro-build-
 
       - name: Build Streamer-iOS
+        if: ${{ !inputs.use_cache || steps.appcache.outputs.cache-hit != 'true' }}
         id: build
         working-directory: src
         shell: bash
@@ -155,7 +188,7 @@ jobs:
           exit $ec
 
       - name: Pack app artifact
-        if: success()
+        if: ${{ !inputs.use_cache || steps.appcache.outputs.cache-hit != 'true' }}
         run: |
           app="$GITHUB_WORKSPACE/dd/Build/Products/Debug-iphonesimulator/Streamer.app"
           test -f "$app/Info.plist"
